@@ -3,7 +3,7 @@ import type {PreparedExtensionAddition} from '@kubohiroya/turbowarp-extension-lo
 import {hostError} from './test-errors.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {EventEmitter} from 'node:events';
+import {EventEmitter, getEventListeners} from 'node:events';
 import {createHash} from 'node:crypto';
 import Zip from '@turbowarp/jszip';
 import {createExtensionAuthoringController} from '@kubohiroya/turbowarp-extension-loader/scratch-vm';
@@ -216,16 +216,20 @@ test('a change the Loader could not prepare is reported, so a waiting indicator 
 const developmentProject = () => ({targets: [{isStage: true, name: 'Stage', blocks: {}}], extensions: []});
 function developmentFixture(digestAllowed = true) {
     const saved = developmentProject();
+    let archive = new Zip();
+    let snapshots = 0;
     const loads: Uint8Array[] = [];
     const events: string[] = [];
     const vm = Object.assign(new EventEmitter(), {
-        _saveProjectZip: () => new Zip(),
+        _saveProjectZip: () => {snapshots++; return archive;},
         toJSON: () => JSON.stringify(saved),
         extensionManager: {isExtensionLoaded: () => false},
         async loadProject(bytes: Uint8Array) {
             controller.projectLoadStarted(bytes);
             events.push('load');
             loads.push(bytes);
+            archive = await Zip.loadAsync(bytes);
+            Object.assign(saved, JSON.parse(await archive.file('project.json')!.async('string')));
         }
     });
     const controller = createExtensionAuthoringController(vm, {zip: Zip, ports: {
@@ -234,7 +238,7 @@ function developmentFixture(digestAllowed = true) {
             return {allowed: digestAllowed, scope: 'digest' as const, sha256: spec.sha256};
         }}
     }});
-    return {controller, events, loads};
+    return {controller, events, loads, saved, vm, snapshots: () => snapshots};
 }
 const developmentCandidate = () => {
     const bytes = new TextEncoder().encode('// inert test fixture; never executed');
@@ -298,6 +302,232 @@ test('a verified development session cannot override a digest trust refusal', as
         assert.deepEqual(loads, []);
         assert.equal(controller.isApplyingDevelopmentBuild(), false);
     } finally {
+        controller.dispose();
+    }
+});
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('update hold: all readers finish before a copied build is prepared or authorized', async () => {
+    const {controller, events, loads, snapshots} = developmentFixture();
+    try {
+        const first = controller.holdExtensionUpdates();
+        const second = controller.holdExtensionUpdates();
+        const candidate = developmentCandidate();
+        const bytes = candidate.bytes.slice();
+        const updating = controller.applyDevelopmentBuild(candidate, async () => {events.push('session'); return true;});
+        candidate.bytes.fill(0);
+        await tick();
+        assert.deepEqual(events, []);
+        assert.equal(snapshots(), 0);
+        first.release();
+        first.release();
+        await tick();
+        assert.equal(snapshots(), 0);
+        assert.deepEqual(loads, []);
+        second.release();
+        assert.equal((await updating).sha256, candidate.sha256);
+        assert.deepEqual(events, ['session', 'digest-trust', 'load']);
+        const project = await Zip.loadAsync(loads[0]!);
+        assert.deepEqual(await project.file('extensions/devfixture.js')!.async('uint8array'), bytes);
+        assert.equal(first.signal.aborted, false);
+    } finally {controller.dispose();}
+});
+
+test('update hold: the resumed build preserves edits made while tests were running', async () => {
+    const {controller, saved, vm, loads} = developmentFixture();
+    try {
+        const hold = controller.holdExtensionUpdates();
+        const updating = controller.applyDevelopmentBuild(developmentCandidate(), async () => true);
+        saved.targets[0].name = 'Edited during tests';
+        vm.emit('PROJECT_CHANGED');
+        assert.equal(hold.signal.aborted, false);
+        hold.release();
+        await updating;
+        const project = JSON.parse(await (await Zip.loadAsync(loads[0]!)).file('project.json')!.async('string'));
+        assert.equal(project.targets[0].name, 'Edited during tests');
+    } finally {controller.dispose();}
+});
+
+test('update hold: queued builds serialize and retain earlier successful additions', async () => {
+    const {controller, loads, events} = developmentFixture();
+    try {
+        const hold = controller.holdExtensionUpdates();
+        const first = controller.applyDevelopmentBuild({...developmentCandidate(), id: 'first'}, async () => true);
+        const second = controller.applyDevelopmentBuild({...developmentCandidate(), id: 'second'}, async () => true);
+        assert.throws(() => controller.holdExtensionUpdates(), {code: 'PROJECT_BUSY'});
+        hold.release();
+        assert.deepEqual((await Promise.all([first, second])).map(spec => spec.id), ['first', 'second']);
+        assert.equal(loads.length, 2);
+        // The second addition reauthorizes both extensions in the restored project.
+        assert.deepEqual(events, ['digest-trust', 'load', 'digest-trust', 'digest-trust', 'load']);
+        const archive = await Zip.loadAsync(loads[1]!);
+        const project = JSON.parse(await archive.file('project.json')!.async('string'));
+        assert.deepEqual(project.extensions, ['first', 'second']);
+        assert.ok(archive.file('extensions/first.js'));
+        assert.ok(archive.file('extensions/second.js'));
+    } finally {controller.dispose();}
+});
+
+test('update hold: a failed approval does not poison the following build or bypass digest trust', async () => {
+    const {controller, events, loads} = developmentFixture();
+    const entered = deferred<void>();
+    const decision = deferred<boolean>();
+    try {
+        const hold = controller.holdExtensionUpdates();
+        const denied = assert.rejects(controller.applyDevelopmentBuild({...developmentCandidate(), id: 'first'}, async () => {
+            entered.resolve(); return decision.promise;
+        }), {code: 'DEVELOPMENT_BUILD_DENIED'});
+        const next = controller.applyDevelopmentBuild({...developmentCandidate(), id: 'second'}, async () => {
+            events.push('second'); return true;
+        });
+        hold.release();
+        await entered.promise;
+        assert.deepEqual(events, []);
+        decision.resolve(false);
+        await denied;
+        await next;
+        assert.deepEqual(events, ['second', 'digest-trust', 'load']);
+        assert.equal(loads.length, 1);
+    } finally {decision.resolve(false); controller.dispose();}
+});
+
+test('update hold: canceling a waiting caller promptly removes it without authorizing it', async () => {
+    const {controller, events, snapshots} = developmentFixture();
+    try {
+        const hold = controller.holdExtensionUpdates();
+        const abort = new AbortController();
+        const rejected = assert.rejects(controller.applyDevelopmentBuild(developmentCandidate(), async () => {
+            assert.fail('a canceled build cannot be authorized');
+        }, {signal: abort.signal}), {code: 'CANCELLED'});
+        const next = controller.applyDevelopmentBuild({...developmentCandidate(), id: 'second'}, async () => true);
+        abort.abort();
+        await rejected;
+        assert.equal(snapshots(), 0);
+        assert.deepEqual(events, []);
+        assert.equal(getEventListeners(abort.signal, 'abort').length, 0);
+        hold.release();
+        assert.equal((await next).id, 'second');
+    } finally {controller.dispose();}
+});
+
+test('update hold: replacing the project revokes readers and all queued builds', async () => {
+    const {controller, events, loads} = developmentFixture();
+    try {
+        const old = controller.holdExtensionUpdates();
+        const rejected = assert.rejects(controller.applyDevelopmentBuild(developmentCandidate(), async () => true),
+            {code: 'PROJECT_CHANGED'});
+        controller.projectLoadStarted(new Uint8Array([99]));
+        await rejected;
+        assert.equal(old.signal.reason.code, 'PROJECT_CHANGED');
+        const current = controller.holdExtensionUpdates();
+        const next = controller.applyDevelopmentBuild(developmentCandidate(), async () => true);
+        old.release();
+        await tick();
+        assert.deepEqual(events, []);
+        assert.deepEqual(loads, []);
+        current.release();
+        await next;
+    } finally {controller.dispose();}
+});
+
+test('update hold: disposal rejects every waiting build and a late release cannot apply it', async () => {
+    const {controller, events, loads} = developmentFixture();
+    const hold = controller.holdExtensionUpdates();
+    const abort = new AbortController();
+    const rejected = ['first', 'second'].map(id => assert.rejects(
+        controller.applyDevelopmentBuild({...developmentCandidate(), id}, async () => true, {signal: abort.signal}),
+        {code: 'LOADER_DISPOSED'}));
+    controller.dispose();
+    await Promise.all(rejected);
+    hold.release();
+    await tick();
+    assert.equal(hold.signal.reason.code, 'LOADER_DISPOSED');
+    assert.equal(getEventListeners(abort.signal, 'abort').length, 0);
+    assert.deepEqual(events, []);
+    assert.deepEqual(loads, []);
+    assert.throws(() => controller.holdExtensionUpdates(), {code: 'LOADER_DISPOSED'});
+});
+
+test('update hold: a hold cannot interrupt an already active authoring operation', async () => {
+    const {controller} = developmentFixture();
+    const entered = deferred<void>();
+    const decision = deferred<boolean>();
+    try {
+        const updating = controller.applyDevelopmentBuild(developmentCandidate(), async () => {
+            entered.resolve(); return decision.promise;
+        });
+        await entered.promise;
+        assert.throws(() => controller.holdExtensionUpdates(), {code: 'PROJECT_BUSY'});
+        decision.resolve(true);
+        await updating;
+        const hold = controller.holdExtensionUpdates();
+        hold.release();
+    } finally {decision.resolve(true); controller.dispose();}
+});
+
+test('update hold: manual additions and catalog changes refuse to mutate a held project', async () => {
+    const {controller, snapshots} = developmentFixture();
+    try {
+        const hold = controller.holdExtensionUpdates();
+        await assert.rejects(controller.add({id: 'manual'}, undefined), {code: 'PROJECT_BUSY'});
+        await assert.rejects(controller.configure([]), {code: 'PROJECT_BUSY'});
+        assert.equal(snapshots(), 0);
+        hold.release();
+    } finally {controller.dispose();}
+});
+
+test('update hold: session and digest approvals are still required after the hold', async () => {
+    const {controller, events, loads} = developmentFixture(false);
+    try {
+        const hold = controller.holdExtensionUpdates();
+        const rejected = assert.rejects(controller.applyDevelopmentBuild(developmentCandidate(), async () => {
+            events.push('session'); return true;
+        }), {code: 'TRUST_DENIED'});
+        hold.release();
+        await rejected;
+        assert.deepEqual(events, ['session', 'digest-trust']);
+        assert.deepEqual(loads, []);
+    } finally {controller.dispose();}
+});
+
+test('update hold: completion leaves no busy reservation or caller abort listener behind', async () => {
+    const {controller} = developmentFixture();
+    const abort = new AbortController();
+    try {
+        const hold = controller.holdExtensionUpdates();
+        const updating = controller.applyDevelopmentBuild(developmentCandidate(), async () => true, {signal: abort.signal});
+        hold.release();
+        await updating;
+        assert.equal(getEventListeners(abort.signal, 'abort').length, 0);
+        const next = controller.holdExtensionUpdates();
+        next.release();
+    } finally {controller.dispose();}
+});
+
+test('update hold: queued work keeps the original caller signal when its options are mutated', async () => {
+    const {controller} = developmentFixture();
+    const original = new AbortController();
+    const replacement = new AbortController();
+    const decision = deferred<boolean>();
+    const entered = deferred<void>();
+    const hold = controller.holdExtensionUpdates();
+    const options = {signal: original.signal};
+    const updating = controller.applyDevelopmentBuild(developmentCandidate(), async () => {
+        entered.resolve(); return decision.promise;
+    }, options);
+    options.signal = replacement.signal;
+    try {
+        hold.release();
+        await entered.promise;
+        assert.equal(getEventListeners(original.signal, 'abort').length, 1);
+        assert.equal(getEventListeners(replacement.signal, 'abort').length, 0);
+        original.abort();
+        await assert.rejects(updating, {code: 'CANCELLED'});
+        assert.equal(getEventListeners(original.signal, 'abort').length, 0);
+    } finally {
+        decision.resolve(false);
+        await updating.catch(() => {});
         controller.dispose();
     }
 });

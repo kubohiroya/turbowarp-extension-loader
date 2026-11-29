@@ -96,4 +96,30 @@ test('the Loader respects browser security with the real scratch-vm registrar', 
         assert.deepEqual(await load(page, '/extension.js'),
             {code: 'LOAD_FAILED', cause: 'EvalError', authorized: 1, executed: 0, registered: false, value: null});
     });
+
+    await t.test('a held development build registers in the real VM only after release and preserves current edits', async () => {
+        await open();
+        const result = await page.evaluate(() => window.holdDevelopmentUpdate(false));
+        assert.deepEqual(result.before, {sessionApprovals: 0, policyChecks: 0, registered: false, sameStage: true});
+        assert.equal(result.code, null);
+        assert.equal(result.sessionApprovals, 1);
+        assert.equal(result.policyChecked, true);
+        assert.equal(result.registered, true);
+        assert.equal(result.value, 42);
+        assert.equal(result.state, 73);
+        assert.equal(result.savedCode, result.expectedCode);
+    });
+
+    await t.test('canceling a held development build never registers or saves its code in the real VM', async () => {
+        await open();
+        const result = await page.evaluate(() => window.holdDevelopmentUpdate(true));
+        assert.deepEqual(result.before, {sessionApprovals: 0, policyChecks: 0, registered: false, sameStage: true});
+        assert.equal(result.code, 'CANCELLED');
+        assert.equal(result.sessionApprovals, 0);
+        assert.equal(result.policyChecked, false);
+        assert.equal(result.registered, false);
+        assert.equal(result.value, null);
+        assert.equal(result.state, 73);
+        assert.equal(result.savedCode, null);
+    });
 });
