@@ -1,3 +1,4 @@
+import type {DiagnosticEvent} from '@kubohiroya/turbowarp-extension-loader';
 import type {PreparedExtensionAddition} from '@kubohiroya/turbowarp-extension-loader/project-authoring';
 import {hostError} from './test-errors.ts';
 import {test} from 'node:test';
@@ -20,6 +21,7 @@ function fixture(
 ) {
     const original = new Uint8Array([1]);
     const loads = [];
+    const diagnostics: DiagnosticEvent[] = [];
     let controller;
     const vm = Object.assign(new EventEmitter(), {
         saveProjectSb3: async () => original,
@@ -31,9 +33,10 @@ function fixture(
     });
     // This stub only returns the candidate bytes and the result read by the controller.
     controller = createExtensionAuthoringController(vm, {zip: Zip,
+        diagnostics: event => diagnostics.push(event),
         prepareAddition: async () => await prepareAddition() as PreparedExtensionAddition
     });
-    return {vm, original, loads, controller};
+    return {vm, original, loads, controller, diagnostics};
 }
 
 test('authoring applies only the core-approved candidate and marks the project dirty', async () => {
@@ -93,13 +96,52 @@ test('registration failure restores the original SB3', async () => {
 });
 
 test('failed recovery retains the original SB3 for explicit download', async () => {
-    const {original, controller} = fixture(undefined, async () => { throw new Error('Registration failed'); });
+    const wrongId = new Error('Registration failed');
+    const cannotRestore = new Error('The snapshot could not be reloaded');
+    const {vm, original, controller, diagnostics} = fixture(undefined, async (bytes, count) => {
+        if (count === 1) throw wrongId;
+        if (count === 2) {
+            vm.emit('PROJECT_CHANGED');
+            throw cannotRestore;
+        }
+    });
+    let isRecoveryCurrent;
     await assert.rejects(controller.add({id: 'example'}, undefined), error => {
         assert.equal(hostError(error).code, 'PROJECT_RECOVERY_REQUIRED');
-        assert.ok(error instanceof Error && 'originalProject' in error);
+        assert.ok(error instanceof AggregateError && 'originalProject' in error && 'isRecoveryCurrent' in error);
         assert.equal(error.originalProject, original);
+        assert.deepEqual(error.errors, [wrongId, cannotRestore]);
+        assert.equal(typeof error.isRecoveryCurrent, 'function');
+        isRecoveryCurrent = error.isRecoveryCurrent;
+        assert.equal(isRecoveryCurrent(), true);
         return true;
     });
+    assert.deepEqual(diagnostics.map(event => event.code), ['PROJECT_RECOVERY_REQUIRED']);
+    await vm.loadProject(new Uint8Array([9]));
+    assert.equal(isRecoveryCurrent(), false);
+    controller.dispose();
+});
+
+test('a failed recovery does not report a terminal error for a replacement project', async () => {
+    const startRecovery = deferred<void>();
+    const recovery = deferred<void>();
+    const candidateFailure = new Error('Registration failed');
+    const replacement = new Uint8Array([9]);
+    const {vm, original, loads, controller, diagnostics} = fixture(undefined, async (bytes, count) => {
+        if (count === 1) throw candidateFailure;
+        if (count === 2) {
+            startRecovery.resolve();
+            await recovery.promise;
+        }
+    });
+    const adding = controller.add({id: 'example'}, undefined);
+    const rejection = assert.rejects(adding, error => error === candidateFailure);
+    await startRecovery.promise;
+    await vm.loadProject(replacement);
+    recovery.reject(new Error('The snapshot could not be reloaded'));
+    await rejection;
+    assert.deepEqual(loads, [prepared.projectBytes, original, replacement]);
+    assert.deepEqual(diagnostics, []);
     controller.dispose();
 });
 

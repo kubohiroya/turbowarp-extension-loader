@@ -62,6 +62,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
     // Null where no address can be made: the origin is not HTTPS (see `project-address.ts`).
     const addressProject = createProjectAddresser(origin, createUUID);
     let revision = 0;
+    let projectGeneration = 0;
     let pending: Operation | null = null;
     let ownLoad = false;
     const ownInputs = new Map<unknown, ExtensionSpec | undefined>();
@@ -96,6 +97,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
         supportsSourceBuildRecords: true as const,
         projectLoadStarted (input: unknown) {
             if (!ownInputs.has(input)) {
+                projectGeneration++;
                 approvedBuild = null;
                 changed();
                 for (const callback of replacementListeners) {
@@ -140,6 +142,10 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
             const abort = () => operation.controller.abort();
             signal?.addEventListener('abort', abort, {once: true});
             const originalRevision = revision;
+            const originalGeneration = projectGeneration;
+            // The host may present the error after a newer project started loading. VM edit
+            // events can also fire during recovery, so only replacement invalidates this guard.
+            const isRecoveryCurrent = () => !disposed && projectGeneration === originalGeneration;
             let original: unknown;
             let appliedRevision: number | null = null;
             let legacy: Port;
@@ -217,24 +223,25 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
                 if (describe(error).committed === true) {
                     // eslint-disable-next-line require-atomic-updates
                     legacy = null;
+                    if (!isRecoveryCurrent()) throw error;
                     diagnostics({type: 'project-error', code: 'PROJECT_RECOVERY_REQUIRED', message: describe(error).message} as DiagnosticEvent);
-                    throw Object.assign(error as Error, {code: 'PROJECT_RECOVERY_REQUIRED', originalProject: original});
+                    throw Object.assign(error as Error,
+                        {code: 'PROJECT_RECOVERY_REQUIRED', originalProject: original, isRecoveryCurrent});
                 }
                 // Never restore a stale snapshot over a newer project loaded by another caller.
-                if (appliedRevision !== null && revision === appliedRevision && !disposed) {
-                    const recovery = await Promise.resolve().then(async () => {
+                if (appliedRevision !== null && revision === appliedRevision && isRecoveryCurrent()) {
+                    try {
                         legacy?.rollback();
                         legacy = null;
-                        await load(original);
-                    })
-                        .then(() => null, (cause: unknown) => ({cause}));
-                    if (recovery) {
+                        if (isRecoveryCurrent()) await load(original);
+                    } catch (cause) {
+                        if (!isRecoveryCurrent()) throw error;
                         diagnostics({type: 'project-error',
                             code: 'PROJECT_RECOVERY_REQUIRED',
-                            message: describe(recovery.cause).message} as DiagnosticEvent);
-                        throw Object.assign(new AggregateError([error, recovery.cause],
+                            message: describe(cause).message} as DiagnosticEvent);
+                        throw Object.assign(new AggregateError([error, cause],
                             'The original project could not be restored'), {code: 'PROJECT_RECOVERY_REQUIRED',
-                            originalProject: original});
+                            originalProject: original, isRecoveryCurrent});
                     }
                 } else if (legacy) {
                     await legacy.commit({allowMissingReplacement: true});
