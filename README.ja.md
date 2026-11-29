@@ -352,6 +352,7 @@ io.restoreJSON(json, saved);
   - `createVMExtensionRegistrar(vm, {vmModules})` は登録のポートです。`vmModules` は、VM 自身の `ScratchCommon`・`createTranslate`・`staticFetch`・central `dispatch` です。ほかから解決した複製は、VM のシングルトンになりません。
   - `installExtensionLoader(host, loader)` は、VM の作品の読み込みと保存の前に Loader を置きます。VM が拡張機能を読む前に作品の Manifest を検証し、保存をまたいで保ちます。`editProjectURI(vm)` は、開いている作品のアドレスを編集します。
   - `createExtensionAuthoringController(vm, {zip, ports, ...})` は、作品の拡張機能の追加・設定・削除を VM と直列に行い、変更が失敗したときは元の作品に戻します。`setExtensionAuthoringHost` と `getExtensionAuthoringHost` で、これを使う画面に渡します。
+  - `controller.holdExtensionUpdates()` はテスト等の読取り開始前に取得し、結果の確定後に `release()` します。最後の保留が解放されるまで開発buildの適用を順番待ちにし、作品切替・破棄時は `signal` で読取りの中止を知らせ、待機中の更新を拒否します。手動の追加・設定は保留中 `PROJECT_BUSY` になります。[契約・結線順・受け入れ基準](docs/test-run-update-hold.ja.md)を参照してください。製品側のテスト実行への接続は別工程です。
   - `createProjectAddresser(origin)` は、HTTPS の origin のもとで新しい作品の既定のアドレスを作ります。`withProjectSerialization` は、直列化をプレビューとして印付けます。プレビューにはアドレスを付けません。
   - `./scratch-vm/runtime` は、作品を再生するだけの host に要るもの（registrar・`installExtensionLoader`・`editProjectURI`・直列化の印）だけを出します。配布用の単一 HTML は、これを使うことで authoring とアドレス付けを含みません。
 

@@ -28,6 +28,21 @@ type Port = any;
 type Operation = {controller: AbortController};
 type ApplyOptions = {signal?: AbortSignal; onPrepared?: (preview: unknown) => void};
 type DevelopmentBuild = {id: string; sha256: string; previousSHA256?: string};
+type DeferredUpdate = {
+    run(): Promise<Port>;
+    resolve(value: Port): void;
+    reject(error: unknown): void;
+    removeAbort(): void;
+};
+
+/** Keep extension authoring stable until a foreground reader, such as a test run, finishes. */
+export interface ExtensionUpdateHold {
+    /** Aborted when this project is replaced or its host is disposed. */
+    readonly signal: AbortSignal;
+    /** Idempotent; updates resume after the last reader releases its hold. */
+    release(): void;
+}
+
 const sha256Pattern = /^[0-9a-f]{64}$/;
 const describe = (error: unknown) => (error ?? {}) as {code?: string; message?: string; extensionId?: string; committed?: boolean};
 
@@ -69,6 +84,55 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
     let disposed = false;
     const disposalListeners = new Set<() => void>();
     const replacementListeners = new Set<() => void>();
+    const updateHolds = new Set<AbortController>();
+    const deferredUpdates: DeferredUpdate[] = [];
+    let drainingUpdate = false;
+    const drainUpdates = () => {
+        if (disposed || updateHolds.size || drainingUpdate) return;
+        const next = deferredUpdates.shift();
+        if (!next) return;
+        drainingUpdate = true;
+        next.removeAbort();
+        let result: Promise<Port>;
+        try { result = next.run(); } catch (error) { result = Promise.reject(error); }
+        // Start synchronously: the admitted operation claims `pending` before another reader can enter.
+        const finish = (notify: () => void) => {
+            drainingUpdate = false;
+            notify();
+            drainUpdates();
+        };
+        void result.then(value => finish(() => next.resolve(value)), error => finish(() => next.reject(error)));
+    };
+    const deferDevelopmentUpdate = (run: () => Promise<Port>, signal?: AbortSignal): Promise<Port> => {
+        if (disposed) return Promise.reject(failure('LOADER_DISPOSED', 'The extension host was disposed'));
+        if (signal?.aborted) return Promise.reject(failure('CANCELLED', 'Extension update cancelled'));
+        if (!updateHolds.size && !drainingUpdate && !deferredUpdates.length) return run();
+        return new Promise((resolve, reject) => {
+            const cancel = () => {
+                const index = deferredUpdates.indexOf(entry);
+                if (index < 0) return;
+                deferredUpdates.splice(index, 1);
+                entry.removeAbort();
+                reject(failure('CANCELLED', 'Extension update cancelled'));
+                drainUpdates();
+            };
+            const entry: DeferredUpdate = {run, resolve, reject,
+                removeAbort: () => signal?.removeEventListener('abort', cancel)};
+            deferredUpdates.push(entry);
+            signal?.addEventListener('abort', cancel, {once: true});
+            if (signal?.aborted) cancel();
+            else drainUpdates();
+        });
+    };
+    const revokeUpdateHolds = (error: Error) => {
+        const readers = [...updateHolds];
+        updateHolds.clear();
+        for (const update of deferredUpdates.splice(0)) {
+            update.removeAbort();
+            update.reject(error);
+        }
+        for (const reader of readers) reader.abort(error);
+    };
     let approvedBuild: (DevelopmentBuild & {previousInterface?: string}) | null = null;
     const changed = () => {
         // Restoring the development snapshot emits PROJECT_CHANGED from the VM itself. External
@@ -100,6 +164,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
                 projectGeneration++;
                 approvedBuild = null;
                 changed();
+                revokeUpdateHolds(failure('PROJECT_CHANGED', 'The project was replaced while holding extension updates'));
                 for (const callback of replacementListeners) {
                     try { callback(); } catch { /* A departing listener cannot block the next project. */ }
                 }
@@ -113,6 +178,17 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
         onProjectReplacement (callback: () => void) {
             replacementListeners.add(callback);
             return () => replacementListeners.delete(callback);
+        },
+        holdExtensionUpdates (): ExtensionUpdateHold {
+            if (disposed) throw failure('LOADER_DISPOSED', 'The extension host was disposed');
+            if (pending || drainingUpdate || deferredUpdates.length) {
+                throw failure('PROJECT_BUSY', 'Wait for the active extension update');
+            }
+            const reader = new AbortController();
+            updateHolds.add(reader);
+            return Object.freeze({signal: reader.signal, release() {
+                if (updateHolds.delete(reader)) drainUpdates();
+            }});
         },
         isApplyingDevelopmentBuild () {
             return approvedBuild !== null;
@@ -135,6 +211,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
         async apply (request: Port, {signal, onPrepared = () => {}}: ApplyOptions = {}, prepare: Port = prepareAddition,
             snapshot: () => Promise<unknown> = () => vm.saveProjectSb3('arraybuffer')): Promise<Port> {
             if (disposed) throw failure('LOADER_DISPOSED', 'The extension host was disposed');
+            if (updateHolds.size) throw failure('PROJECT_BUSY', 'Extension updates are held by a foreground reader');
             if (pending) throw failure('PROJECT_BUSY', 'Another extension is being added');
             if (signal?.aborted) throw failure('CANCELLED', 'Extension addition cancelled');
             const operation: Operation = {controller: new AbortController()};
@@ -271,7 +348,8 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
             const approval = {id, sha256, previousSHA256, previousInterface: undefined as string | undefined};
             const request = {id, execution: 'sandboxed' as const, source: {type: 'embedded-file' as const},
                 bytes: new Uint8Array(bytes)};
-            return this.apply(request, options, async (input: unknown, candidate: typeof request, authoringPorts: AuthoringPorts,
+            const applyOptions = options === undefined ? undefined : {...options};
+            return deferDevelopmentUpdate(() => this.apply(request, applyOptions, async (input: unknown, candidate: typeof request, authoringPorts: AuthoringPorts,
                 preparation: Parameters<typeof prepareExtensionAddition>[3]) => {
                 const developmentBuild = {
                     sha256, previousSHA256,
@@ -298,7 +376,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
                 return archive.generateAsync({type: 'arraybuffer'});
             }).finally(() => {
                 if (approvedBuild === approval) approvedBuild = null;
-            });
+            }), applyOptions?.signal);
         },
         configure (requests: Port, options?: ApplyOptions) {
             return this.apply(requests, options, prepareCatalogExtensionChanges);
@@ -317,6 +395,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
             disposed = true;
             approvedBuild = null;
             pending?.controller.abort();
+            revokeUpdateHolds(failure('LOADER_DISPOSED', 'The extension host was disposed'));
             vm.off('PROJECT_CHANGED', changed);
             for (const callback of disposalListeners) callback();
             disposalListeners.clear();

@@ -8,4 +8,5 @@
  */
 export * from './runtime.js';
 export {createExtensionAuthoringController, setExtensionAuthoringHost, getExtensionAuthoringHost} from './authoring.js';
+export type {ExtensionUpdateHold} from './authoring.js';
 export {addressingOrigin, createProjectAddresser} from './project-address.js';
