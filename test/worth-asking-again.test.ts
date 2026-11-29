@@ -76,7 +76,7 @@ test('a refusal that asking again would repeat is not worth asking again', async
         assert.equal(isWorthAskingAgain(error), false, code);
     }
     const unsupported = createExtensionLoader(ports(serving(fixture)));
-    await assert.rejects(unsupported.load({schemaVersion: 2, extensions: []}), (error: unknown) =>
+    await assert.rejects(unsupported.load({schemaVersion: 3, extensions: []}), (error: unknown) =>
         error instanceof LoaderError && error.code === 'UNSUPPORTED_SCHEMA' && !isWorthAskingAgain(error));
 });
 

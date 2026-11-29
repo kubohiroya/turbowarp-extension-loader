@@ -10,7 +10,7 @@ npm install @kubohiroya/turbowarp-extension-loader
 
 ## Scope
 
-- A schema v1 Manifest lives in `turboWarpPlus`, a non-standard field of `project.json`. This is not part of the standard SB3 specification.
+- A versioned Manifest lives in `turboWarpPlus`, a non-standard field of `project.json`. Ordinary projects use schema 1; source-build receipts use schema 2. This is not part of the standard SB3 specification. See [source-build records](docs/source-build-record.md) for compatibility and rollback.
 - Strict Manifest validation: unknown fields rejected, duplicate and standard extension IDs rejected, dependency ordering enforced, cyclic and missing dependencies rejected.
 - Per-extension resolution in any of the four source forms, a mandatory pinned SHA-256, UTF-8 validation, and per-code and total size limits.
 - A SHA-256-keyed cache port. Every read re-verifies the exact bytes, and a cache hit still requires host authorization.

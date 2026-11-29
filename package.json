@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-extension-loader",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Host-independent verified TurboWarp Plus extension loading core",
   "keywords": [
     "turbowarp",
@@ -161,7 +161,8 @@
     "typescript": "6.0.3",
     "@kubohiroya/turbowarp-extension-security-dialog": "0.14.3",
     "jsdom": "26.1.0",
-    "@types/jsdom": "21.1.7"
+    "@types/jsdom": "21.1.7",
+    "legacy-source-reader": "npm:@kubohiroya/turbowarp-extension-loader@0.17.0"
   },
   "publishConfig": {
     "access": "public",

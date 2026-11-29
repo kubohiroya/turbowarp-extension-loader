@@ -80,11 +80,23 @@ export async function convertProjectSources(input: unknown, ports: PackagingPort
     const extensions: unknown[] = [];
     const outputPaths = new Set<string>();
     for (const record of records) {
-        const source = Object.hasOwn(targets, record.id) ? targets[record.id] : record.source;
+        let source = Object.hasOwn(targets, record.id) ? targets[record.id] : record.source;
         const spec: Record<string, unknown> = {...record, source};
+        if (record.build) {
+            const originalSource = record.source;
+            if (source.type !== 'embedded-file' || originalSource.type !== 'embedded-file' ||
+                (source.url !== undefined && source.url !== originalSource.url)) {
+                fail('BUILD_RECORD_CONVERSION', 'A source build keeps its embedded artifacts and immutable origin');
+            }
+            source = {...source, ...(originalSource.url && {url: originalSource.url})};
+            spec.source = source;
+            const targetPath = source.path;
+            spec.build = {...record.build, artifacts: record.build.artifacts.map(artifact => artifact.path === originalSource.path ?
+                {...artifact, path: targetPath} : artifact)};
+        }
         for (const key of ['code', 'byteLength', 'actualSHA256', 'cached', 'authorization']) delete spec[key];
         // Reuse the public schema, including source paths and HTTPS policy, for conversion targets.
-        const validated = validateManifest({schemaVersion: 1, extensions: [{...spec, dependencies: []}]}).extensions[0];
+        const validated = validateManifest({schemaVersion: prepared.manifest.schemaVersion, extensions: [{...spec, dependencies: []}]}).extensions[0];
         const bytes = encoder.encode(record.code);
         if (await digest(bytes) !== record.sha256) fail('CONVERSION_INTEGRITY', 'UTF-8 conversion changed verified source bytes');
         own(artifacts, record.id, new Uint8Array(bytes));
@@ -111,7 +123,7 @@ export async function convertProjectSources(input: unknown, ports: PackagingPort
     for (const id of Object.keys(targets)) if (!records.some(record => record.id === id)) fail('UNKNOWN_EXTENSION', `Unknown conversion target ${id}`);
     // The project keeps its address through a conversion: it is the same work, served from the
     // same place, however its extensions are now held.
-    const manifest = validateManifest({schemaVersion: 1,
+    const manifest = validateManifest({schemaVersion: prepared.manifest.schemaVersion,
         ...(prepared.manifest.uri === undefined ? {} : {uri: prepared.manifest.uri}), extensions});
     const lock: PackageLock = Object.freeze({schemaVersion: 1, previousLock: project.turboWarpPlusLock ?? null, extensions: Object.freeze(lockEntries)});
     project.turboWarpPlus = manifest;

@@ -10,7 +10,7 @@ npm install @kubohiroya/turbowarp-extension-loader
 
 ## 実装範囲
 
-- `project.json` の独自フィールド `turboWarpPlus` に schema v1 の Manifest を配置します。標準 SB3 仕様ではありません。
+- `project.json` の独自フィールド `turboWarpPlus` に版管理したManifestを配置します。通常作品はschema 1、ソースビルド記録を持つ作品はschema 2です。標準SB3仕様ではありません。[保存契約と切り戻し](docs/source-build-record.md)を参照してください。
 - Manifest の厳格検証、未知フィールド拒否、重複・標準拡張 ID 拒否、依存順、循環・欠落依存拒否。
 - 拡張ごとに4つの source 形式のいずれかで解決、SHA-256 必須固定、UTF-8 検証、コードごと・全体のサイズ上限。
 - SHA-256 キーのキャッシュポート。読み出すたびに exact bytes を再検証し、キャッシュ利用時もホストの認可を要求します。

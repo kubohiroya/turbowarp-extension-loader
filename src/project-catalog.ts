@@ -160,9 +160,14 @@ export async function prepareCatalogExtensionChanges(input: unknown, requests: C
         // Bytes for a data carrier, kept until the project document is written.
         const carriers = new Map<string, Uint8Array>();
         for (const choice of choices) {
+            const old = previous.get(choice.id);
+            if (old?.build) {
+                if (choice.distribution === old.source.type && choice.source.url === old.source.url && choice.execution === old.execution &&
+                    (choice.version === undefined || choice.version === old.version) && JSON.stringify(choice.dependencies) === JSON.stringify(old.dependencies)) continue;
+                fail('BUILD_RECORD_CONVERSION', 'A source build record requires an explicit rebuild or migration', choice.id);
+            }
             const replaced = prepared.manifest?.extensions.find(spec => spec.id === choice.id)?.source;
             if (replaced?.type === 'embedded-file') replacedPaths.add(replaced.path);
-            const old = previous.get(choice.id);
             // Validated as a reference above, so it has an address to fetch and to record.
             if (!isRemoteSource(choice.source)) fail('INVALID_ADDITION', 'A catalog request is a reference', choice.id);
             const origin = choice.source.url;
@@ -204,7 +209,7 @@ export async function prepareCatalogExtensionChanges(input: unknown, requests: C
         // without it would file the same work under a new name the next time it was saved, which
         // is the one thing an address is for.
         const address = uri ?? prepared.manifest?.uri;
-        const manifest = validateManifest({schemaVersion: 1,
+        const manifest = validateManifest({schemaVersion: prepared.manifest?.schemaVersion ?? 1,
             ...(address === undefined ? {} : {uri: address}),
             extensions: [...extensions.values()]}, loaderOptions);
         for (const spec of manifest.extensions) if (spec.source.type === 'embedded-file') replacedPaths.delete(spec.source.path);
