@@ -5,6 +5,7 @@ import {readPreparedProject} from './project-data.js';
 import {collectVerifiedCodes} from './verified-code.js';
 import {DEFAULT_LOADER_LIMITS} from './limits.js';
 import {markFetchRejection} from './fetch-rejection.js';
+import {copySourceBuildAddition, prepareSourceBuildRecord, type SourceBuildAddition} from './source-build-record.js';
 
 export type ExtensionAdditionRequest = {
     id: string;
@@ -12,11 +13,13 @@ export type ExtensionAdditionRequest = {
     source: {type: 'embedded-file'; path?: string; url?: string};
     version?: string;
     bytes: Uint8Array | Blob;
+    build?: SourceBuildAddition;
 } | {
     id: string;
     execution?: ExecutionMode;
     source: {type: 'remote-non-cacheable' | 'remote-cacheable'; url: string};
     bytes?: never;
+    build?: never;
 };
 export type AuthoringPorts = Pick<LoaderPorts, 'fetcher' | 'trustProvider' | 'cache' | 'diagnostics'>;
 export interface ExtensionAdditionOptions {
@@ -73,7 +76,7 @@ export async function prepareExtensionAddition(input: unknown, request: unknown,
     zip: Zip, signal: externalSignal, loaderOptions = {}, archiveOptions, uri, developmentBuild
 }: Partial<ExtensionAdditionOptions> = {}): Promise<PreparedExtensionAddition> {
     if (typeof Zip !== 'function' || typeof Zip.loadAsync !== 'function') throw new TypeError('A compatible JSZip constructor is required');
-    if (!plainObject(request) || Object.keys(request).some(key => !['id', 'source', 'bytes', 'execution', 'version'].includes(key))) {
+    if (!plainObject(request) || Object.keys(request).some(key => !['id', 'source', 'bytes', 'execution', 'version', 'build'].includes(key))) {
         fail('INVALID_ADDITION', 'An extension ID and file or URL source are required');
     }
     if (typeof ports?.trustProvider?.authorize !== 'function') fail('INVALID_PORT', 'An explicit host trust provider is required');
@@ -96,6 +99,10 @@ export async function prepareExtensionAddition(input: unknown, request: unknown,
         fail('INVALID_BYTES', 'Extension file is empty or exceeds the byte limit', draft.id);
     }
     const suppliedBytes = request.bytes instanceof Uint8Array ? new Uint8Array(request.bytes) : request.bytes;
+    const suppliedBuild = request.build === undefined ? undefined : copySourceBuildAddition(request.build);
+    if (suppliedBuild && (draft.source.type !== 'embedded-file' || draft.execution !== 'sandboxed' || developmentBuild)) {
+        fail('INVALID_ADDITION', 'Source build receipts require an ordinary embedded sandboxed addition', draft.id);
+    }
     if (draft.source.type === 'embedded-file' && !(suppliedBytes instanceof Uint8Array) && !(suppliedBytes instanceof Blob)) {
         fail('INVALID_BYTES', 'Embedded additions require a JavaScript file', draft.id);
     }
@@ -133,6 +140,7 @@ export async function prepareExtensionAddition(input: unknown, request: unknown,
         const old = previous.find(spec => spec.id === draft.id);
         const oldSource = old?.source;
         const replaces = developmentBuild?.previousSHA256 !== undefined;
+        if (replaces && old?.build) fail('BUILD_RECORD_CONVERSION', 'Replacing a recorded source build requires an explicit rebuild or migration', draft.id);
         if (replaces && (!old || old.sha256 !== developmentBuild?.previousSHA256 || old.execution !== 'sandboxed' ||
             oldSource?.type !== 'embedded-file' || oldSource.url || old.capabilities.length || old.dependencies.length)) {
             fail('DEVELOPMENT_BUILD_CHANGED', 'The project no longer runs the development session predecessor', draft.id);
@@ -149,7 +157,8 @@ export async function prepareExtensionAddition(input: unknown, request: unknown,
         if ((!replaces && (old || (project.extensions || []).includes(draft.id))) ||
             Object.hasOwn(project.extensionURLs || {}, draft.id)) fail('DUPLICATE_EXTENSION', 'This extension ID already belongs to the project', draft.id);
         const withSpec = (spec: ExtensionSpec) => replaces ? previous.map(item => item.id === spec.id ? spec : item) : [...previous, spec];
-        validateManifest({schemaVersion: 1, ...carried, extensions: withSpec(draft)}, loaderOptions);
+        const schemaVersion = suppliedBuild || prepared.manifest?.schemaVersion === 2 ? 2 : 1;
+        validateManifest({schemaVersion, ...carried, extensions: withSpec(draft)}, loaderOptions);
         if (draft.source.type === 'embedded-file' && Object.hasOwn(files, draft.source.path) &&
             !(replaces && oldSource?.type === 'embedded-file' && oldSource.path === draft.source.path)) {
             fail('SOURCE_PATH_COLLISION', 'The embedded path already exists in this project', draft.id);
@@ -178,13 +187,19 @@ export async function prepareExtensionAddition(input: unknown, request: unknown,
         const verified = new Uint8Array(bytes);
         const sha256 = await wait(() => digest(verified));
         if (developmentBuild && developmentBuild.sha256 !== sha256) fail('DIGEST_MISMATCH', 'The development build bytes changed', draft.id);
-        const manifest = validateManifest({schemaVersion: 1, ...carried, extensions: withSpec({...draft, sha256})}, loaderOptions);
+        const build = suppliedBuild ? await wait(() => prepareSourceBuildRecord(suppliedBuild, {...draft, sha256})) : undefined;
+        if (build) for (const name of build.files.keys()) if (name !== (draft.source.type === 'embedded-file' ? draft.source.path : undefined) && Object.hasOwn(files, name)) {
+            fail('SOURCE_PATH_COLLISION', 'A source build artifact path already exists in this project', draft.id);
+        }
+        const manifest = validateManifest({schemaVersion, ...carried,
+            extensions: withSpec({...draft, sha256, ...(build && {build: build.record})})}, loaderOptions);
         const spec = manifest.extensions.find(item => item.id === draft.id)!;
         project.turboWarpPlus = manifest;
         if (!(project.extensions || []).includes(spec.id)) project.extensions = [...(project.extensions || []), spec.id];
         files['project.json'] = encoder.encode(JSON.stringify(project));
         if (replaces && oldSource?.type === 'embedded-file') delete files[oldSource.path];
         if (spec.source.type === 'embedded-file') files[spec.source.path] = verified;
+        if (build) for (const [name, bytes] of build.files) files[name] = new Uint8Array(bytes);
         const archive = new Zip();
         for (const [path, content] of Object.entries(files)) archive.file(path, content, {dir: path.endsWith('/'), createFolders: false});
         const projectBytes: Uint8Array = await wait(() => archive.generateAsync({type: 'uint8array', compression: 'STORE'}));

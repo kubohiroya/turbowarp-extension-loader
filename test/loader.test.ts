@@ -160,7 +160,7 @@ test('manifest is copied and deeply frozen before asynchronous host calls', asyn
 
 test('malformed manifests cannot claim trust, alternate source, fallback or execution', () => {
     const cases: [unknown, string][] = [
-        [{...manifest(), schemaVersion: 2}, 'UNSUPPORTED_SCHEMA'],
+        [{...manifest(), schemaVersion: 3}, 'UNSUPPORTED_SCHEMA'],
         [{...manifest(), trusted: true}, 'INVALID_MANIFEST'],
         [manifest({...spec(), source: {type: 'embedded-file', path: 'extensions/../fixture.js'}}), 'INVALID_SOURCE'],
         [manifest({...spec(), source: {type: 'embedded-file', path: 'extensions//fixture.js'}}), 'INVALID_SOURCE'],

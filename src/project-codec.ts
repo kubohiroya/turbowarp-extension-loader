@@ -1,4 +1,5 @@
 import {discoverManifest, LoaderError, validateManifest, type Manifest} from './index.js';
+import {verifySourceBuildArtifacts} from './source-build-record.js';
 import type {ProjectJSON} from './project-data.js';
 import {DEFAULT_ENTRY_BYTES, DEFAULT_PROJECT_JSON_BYTES, DEFAULT_TOTAL_BYTES} from './limits.js';
 
@@ -363,6 +364,8 @@ export function createProjectIO({zip: Zip, ...options}: ArchiveLimits & {zip?: Z
             if (data.extensions !== undefined && (!Array.isArray(data.extensions) || data.extensions.some(id => typeof id !== 'string'))) throw new LoaderError('INVALID_PROJECT', 'Project extensions must be an ID array');
             if (data.extensionURLs !== undefined && (!data.extensionURLs || typeof data.extensionURLs !== 'object' || Array.isArray(data.extensionURLs))) throw new LoaderError('INVALID_PROJECT', 'Project extensionURLs must be an object');
             for (const spec of manifest.extensions) if (spec.source.type === 'embedded-file' && !files.has(spec.source.path)) fail('Missing embedded extension entry');
+            for (const spec of manifest.extensions) await verifySourceBuildArtifacts(spec,
+                async path => files.get(path) ?? fail('Missing source build artifact'), signal);
             const context: ProjectContext = Object.freeze({});
             contexts.set(context, {manifest, project: data, files});
             const legacy: ProjectJSON = {...data};
@@ -440,7 +443,7 @@ export function createProjectIO({zip: Zip, ...options}: ArchiveLimits & {zip?: Z
             if (current !== undefined && replace !== true) {
                 throw new LoaderError('PROJECT_URI_CONFLICT', 'This project already has a different address');
             }
-            const manifest: Manifest = Object.freeze({schemaVersion: 1, uri: address, extensions: state.manifest.extensions});
+            const manifest: Manifest = Object.freeze({schemaVersion: state.manifest.schemaVersion, uri: address, extensions: state.manifest.extensions});
             const next: ProjectContext = Object.freeze({});
             contexts.set(next, {manifest, project: state.project, files: state.files});
             return next;

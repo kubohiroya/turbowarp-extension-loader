@@ -93,6 +93,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
         }
     };
     return Object.freeze({
+        supportsSourceBuildRecords: true as const,
         projectLoadStarted (input: unknown) {
             if (!ownInputs.has(input)) {
                 approvedBuild = null;

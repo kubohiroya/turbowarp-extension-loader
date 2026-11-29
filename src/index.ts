@@ -1,5 +1,7 @@
 import {DEFAULT_LOADER_LIMITS} from './limits.js';
 import {isFetchRejection, markFetchRejection} from './fetch-rejection.js';
+import {validateSourceBuildRecord, verifySourceBuildArtifacts, type SourceBuildRecord} from './source-build-record.js';
+export type {SourceBuildReceipt, SourceBuildRecord, SourceBuildAddition} from './source-build-record.js';
 
 /**
  * Where one extension's bytes live.
@@ -59,9 +61,10 @@ export interface ExtensionSpec {
     readonly publisher?: string;
     readonly capabilities: readonly string[];
     readonly dependencies: readonly string[];
+    readonly build?: SourceBuildRecord;
 }
 export interface Manifest {
-    readonly schemaVersion: 1;
+    readonly schemaVersion: 1 | 2;
     /**
      * The address this project can be downloaded from, which is also what identifies it.
      *
@@ -244,14 +247,15 @@ function sourceOf(source: unknown): ExtensionSource {
 /** Validate and snapshot untrusted data; execution is only a request. */
 export function validateManifest(input: unknown, options: Pick<LoaderOptions, 'maxExtensions'> = {}): Manifest {
     keys(input, ['schemaVersion', 'uri', 'extensions'], 'manifest');
-    if (input.schemaVersion !== 1) fail('UNSUPPORTED_SCHEMA', 'Only schemaVersion 1 is supported');
+    if (input.schemaVersion !== 1 && input.schemaVersion !== 2) fail('UNSUPPORTED_SCHEMA', 'Only schemaVersion 1 and 2 are supported');
     // The same rule as every other address this family records, so there is one to learn.
     const uri = input.uri === undefined ? undefined : address(input.uri, 'INVALID_PROJECT_URI', 'A project URI');
     const maxExtensions = options.maxExtensions ?? DEFAULTS.maxExtensions;
     if (!Array.isArray(input.extensions) || input.extensions.length > maxExtensions) fail('INVALID_MANIFEST', 'Invalid extension list');
     const ids = new Set<string>();
     const extensions = input.extensions.map((spec: unknown): ExtensionSpec => {
-        keys(spec, ['id', 'source', 'execution', 'sha256', 'version', 'publisher', 'capabilities', 'dependencies'], 'extension');
+        keys(spec, ['id', 'source', 'execution', 'sha256', 'version', 'publisher', 'capabilities', 'dependencies',
+            ...(input.schemaVersion === 2 ? ['build'] : [])], 'extension');
         // A rejected ID is reported as supplied, even when it is not a string.
         if (!validId(spec.id) || ids.has(spec.id)) fail('INVALID_ID', 'Invalid, reserved, or duplicate extension ID', spec.id as string);
         ids.add(spec.id);
@@ -264,6 +268,7 @@ export function validateManifest(input: unknown, options: Pick<LoaderOptions, 'm
             if (!Array.isArray(values) || values.length > 64 || values.some(value => typeof value !== 'string' || !ID.test(value)) || new Set(values).size !== values.length) fail('INVALID_MANIFEST', `Invalid ${key}`, spec.id);
             result[key] = Object.freeze([...values]);
         }
+        if (spec.build !== undefined) result.build = validateSourceBuildRecord(spec.build, result as ExtensionSpec);
         return Object.freeze(result as ExtensionSpec);
     });
     const ordered: ExtensionSpec[] = [];
@@ -283,7 +288,7 @@ export function validateManifest(input: unknown, options: Pick<LoaderOptions, 'm
         ordered.push(spec);
     };
     extensions.forEach(visit);
-    return Object.freeze({schemaVersion: 1, ...(uri === undefined ? {} : {uri}),
+    return Object.freeze({schemaVersion: input.schemaVersion, ...(uri === undefined ? {} : {uri}),
         extensions: Object.freeze(ordered)});
 }
 
@@ -512,6 +517,19 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
         let cached = false;
         // The manifest is frozen, so the narrowed source stays valid inside the port callbacks.
         const source = spec.source;
+        if (spec.build) {
+            if (typeof ports.embeddedReader?.read !== 'function') fail('INVALID_PORT', 'Source build artifacts require an embedded reader', spec.id);
+            await verifySourceBuildArtifacts(spec, async path => {
+                const value = snapshotBytes(await guarded(() => ports.embeddedReader!.read!(path,
+                    {signal, maxBytes: Math.min(limits.maxBytes, 4 * 1024 * 1024)}), signal),
+                Math.min(limits.maxBytes, 4 * 1024 * 1024), spec.id);
+                if (source.type !== 'embedded-file' || path !== source.path) {
+                    budget.bytes += value.byteLength;
+                    if (budget.bytes > limits.maxTotalBytes) fail('TOTAL_SIZE_LIMIT', 'Source artifacts exceed the project byte limit', spec.id);
+                }
+                return value;
+            }, signal);
+        }
         // One form permits a copy, and only the person can come in under that. The author's
         // `remote-non-cacheable` is a prohibition nothing here can undo, and embedded bytes
         // already travel with the project, so a second copy would buy nothing. The decision
