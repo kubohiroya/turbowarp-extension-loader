@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 機能拡張の更新後に元の作品を再読込できなくても、その間に別作品を開いていれば旧作品の復旧エラーを報告しない。復旧対象が同じ作品の場合は、更新直前の SB3 と復旧対象を確認する関数をエラーに保持する（turbowarp-plus-editor#901）。
+
 - ソースビルドのreceiptと4成果物をschema 2で検証・保存する。通常作品はschema 1を維持し、旧readerはschema 2を明示して停止する。保存、作品アドレス変更、offline Packager、変更なしのcatalog操作で記録を保持する。詳細と切り戻しは[保存契約](docs/source-build-record.md)。
 
 - `./indexeddb-cache` records what each project calls the bytes it claims, for a cache management
