@@ -47,6 +47,59 @@ const realCache = (options: Record<string, unknown> = {}) => createIndexedDBCont
     databaseName: `test-${database++}`, ...options
 });
 
+test('diagnostic reads distinguish missing and valid copies while preserving get', async () => {
+    const cache = realCache();
+    const key = digestOf('d');
+    assert.deepEqual(await cache.readWithStatus(key), {status: 'missing'});
+    const bytes = bytesOf('diagnostic read');
+    await cache.put(key, bytes);
+    assert.deepEqual(await cache.readWithStatus(key), {status: 'hit', bytes});
+    assert.deepEqual(await cache.get(key), bytes);
+    await cache.close();
+});
+
+for (const damage of ['record', 'gzip', 'length'] as const) {
+    test(`diagnostic reads report ${damage} corruption without exposing decompressor errors`, async () => {
+        const indexedDB = new IDBFactory();
+        const databaseName = `diagnostic-${database++}`;
+        const cache = createIndexedDBContentCache({indexedDB, databaseName});
+        const key = digestOf('d');
+        await cache.put(key, bytesOf('original'));
+        await new Promise<void>((resolve, reject) => {
+            const request = indexedDB.open(databaseName, 2);
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+                const db = request.result;
+                const tx = db.transaction('content', 'readwrite');
+                const store = tx.objectStore('content');
+                const read = store.get(key);
+                read.onsuccess = () => {
+                    const record = read.result;
+                    if (damage === 'record') record.format = 'invalid';
+                    if (damage === 'gzip') record.bytes = new Uint8Array([1, 2, 3]).buffer;
+                    if (damage === 'length') record.originalBytes++;
+                    store.put(record);
+                };
+                tx.oncomplete = () => { db.close(); resolve(); };
+                tx.onabort = () => { db.close(); reject(tx.error); };
+            };
+        });
+        assert.deepEqual(await cache.readWithStatus(key), {status: 'corrupt'});
+        if (damage === 'record') assert.equal(await cache.get(key), undefined);
+        else await assert.rejects(cache.get(key));
+        await cache.close();
+    });
+}
+
+test('diagnostic reads preserve storage errors and aborts instead of claiming corruption', async () => {
+    const unavailable = new Error('Storage denied');
+    const cache = createIndexedDBContentCache({indexedDB: stubIndexedDB(() => { throw unavailable; })});
+    await assert.rejects(cache.readWithStatus(key), error => error === unavailable);
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(cache.readWithStatus(key, {signal: controller.signal}), error => error === controller.signal.reason);
+});
+
 test('bytes are filed under the project they were fetched for', async () => {
     const shared = new Set<string>();
     const cache = realCache({appURI: 'https://example.test/p/one.sb3', sharedDigests: shared});

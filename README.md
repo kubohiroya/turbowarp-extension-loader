@@ -105,6 +105,9 @@ Giving up is final. Registration starts only once every entry is verified and au
 
 ## IndexedDB persistent cache (for browser hosts)
 
+`cache.readWithStatus(key, {signal})` returns `{status: "hit", bytes}`, `{status: "missing"}` or `{status: "corrupt"}`. Invalid records, gzip data and decompressed lengths are diagnosed by the cache owner; storage failures and cancellation still reject. Callers must verify SHA-256 on a hit. The existing `get` behavior and database schema are unchanged.
+
+
 The design assumes CDN delivery of a pinned npm `name@exact-version`, and is **cache first**. When a hash-pinned cache entry exists, the CDN is not contacted whether online or offline. Only a cache miss goes through the existing Remote fetch port. The host must guarantee that URLs never use a mutable specifier such as `latest`, a semver range, or an omitted version. Cached content has no TTL: it is removed only by LRU eviction on quota overflow, by explicit clearing, or by the browser deleting site storage. SHA-256 verification after gzip decompression and authorization for unsandboxed execution are still required every time.
 
 `./indexeddb-cache` is an **optional Cache Port adapter** that reuses JS bytes already fetched remotely and verified by SHA-256 across browser restarts. The Loader core carries no IndexedDB dependency.

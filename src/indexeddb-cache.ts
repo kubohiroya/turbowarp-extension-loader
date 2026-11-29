@@ -12,6 +12,10 @@ export interface CacheUsage {
 }
 export interface CacheBucket {readonly bucket: string; readonly entries: number; readonly bytes: number}
 
+/** A diagnostic read leaves storage errors and cancellation as rejections. Bytes need SHA-256 verification by the caller. */
+export type CacheReadResult = {readonly status: 'hit'; readonly bytes: Uint8Array<ArrayBuffer>} |
+    {readonly status: 'missing' | 'corrupt'};
+
 /** What a reference to cached bytes is used as, as far as the host that observed it could tell. */
 export type CacheEntryKind = 'costume' | 'backdrop' | 'sound' | 'document' | 'extension' | 'other';
 
@@ -109,6 +113,8 @@ export interface IndexedDBContentCacheOptions {
 /** Persistent browser cache for SHA-256-addressed extension bytes. Requires IndexedDB. */
 export type IndexedDBContentCache = Readonly<{
     get(key: string, options?: {signal?: AbortSignal}): Promise<Uint8Array | undefined>;
+    /** Distinguishes absence from invalid records or compressed data; storage failures still reject. */
+    readWithStatus(key: string, options?: {signal?: AbortSignal}): Promise<CacheReadResult>;
     /** `label` is recorded on the claim this write makes, as the host observed it. */
     put(key: string, bytes: Uint8Array, options?: {signal?: AbortSignal; label?: CacheLabel}): Promise<void>;
     clear(): Promise<void>;
@@ -439,28 +445,47 @@ export function createIndexedDBContentCache({
         }, 'labels');
         return records.length;
     }
-    return Object.freeze({
-        async get(key: string, {signal}: {signal?: AbortSignal} = {}) {
-            if (!keyValid(key)) throw new TypeError('Invalid SHA-256 cache key');
-            if (signal?.aborted) throw signal.reason;
-            const db = await open();
-            const record = await transaction<{bytes: ArrayBuffer; originalBytes: number} | undefined>(db, 'readwrite', (store, set) => {
-                const request = store.get(key);
-                request.onsuccess = () => {
-                    const entry: CacheRecord | undefined = request.result;
-                    if (!entry) { set(undefined); return; }
-                    if (!validRecord(entry)) { store.delete(key); set(undefined); return; }
-                    entry.lastAccess = now();
-                    store.put(entry);
-                    set({bytes: entry.bytes.slice(0), originalBytes: entry.originalBytes});
-                };
-            });
-            if (signal?.aborted) throw signal.reason;
-            if (!record) return undefined;
-            const bytes = await gunzipBytes(new Uint8Array(record.bytes), maxDecompressedBytes);
+    async function readRecord(key: string, {signal}: {signal?: AbortSignal} = {}): Promise<CacheReadResult & {failure?: unknown}> {
+        if (!keyValid(key)) throw new TypeError('Invalid SHA-256 cache key');
+        if (signal?.aborted) throw signal.reason;
+        const db = await open();
+        const record = await transaction<{bytes: ArrayBuffer; originalBytes: number} | 'corrupt' | undefined>(db, 'readwrite', (store, set) => {
+            const request = store.get(key);
+            request.onsuccess = () => {
+                const entry: CacheRecord | undefined = request.result;
+                if (!entry) { set(undefined); return; }
+                if (!validRecord(entry)) { store.delete(key); set('corrupt'); return; }
+                entry.lastAccess = now();
+                store.put(entry);
+                set({bytes: entry.bytes.slice(0), originalBytes: entry.originalBytes});
+            };
+        });
+        if (signal?.aborted) throw signal.reason;
+        if (!record) return {status: 'missing'};
+        if (record === 'corrupt') return {status: 'corrupt'};
+        // Missing browser support is an availability problem, not evidence of bad bytes.
+        if (typeof DecompressionStream !== 'function') throw new Error('DecompressionStream gzip unavailable');
+        let bytes: Uint8Array<ArrayBuffer>;
+        try {
+            bytes = await gunzipBytes(new Uint8Array(record.bytes), maxDecompressedBytes);
             if (bytes.byteLength !== record.originalBytes) throw new Error('Cached decompressed length mismatch');
+        } catch (failure) {
             if (signal?.aborted) throw signal.reason;
-            return bytes;
+            return {status: 'corrupt', failure};
+        }
+        if (signal?.aborted) throw signal.reason;
+        return {status: 'hit', bytes};
+    }
+    return Object.freeze({
+        async readWithStatus(key: string, options: {signal?: AbortSignal} = {}): Promise<CacheReadResult> {
+            const result = await readRecord(key, options);
+            // Internal decompressor errors may contain implementation details; the public status does not.
+            return result.status === 'hit' ? {status: 'hit', bytes: result.bytes} : {status: result.status};
+        },
+        async get(key: string, options: {signal?: AbortSignal} = {}) {
+            const result = await readRecord(key, options);
+            if (result.status === 'corrupt' && result.failure !== undefined) throw result.failure;
+            return result.status === 'hit' ? result.bytes : undefined;
         },
         async put(key: string, bytes: Uint8Array, {signal, label}: {signal?: AbortSignal; label?: CacheLabel} = {}) {
             if (!keyValid(key) || !validBytes(bytes)) throw new TypeError('Cache content requires a SHA-256 key and bytes');

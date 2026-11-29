@@ -103,6 +103,9 @@ scratch-vm 用のアダプターは `./scratch-vm` にあります（後述）�
 
 ## IndexedDB 永続キャッシュ（ブラウザホスト用）
 
+`cache.readWithStatus(key, {signal})` は `{status: "hit", bytes}`、`{status: "missing"}`、`{status: "corrupt"}` を返します。レコード・gzip・展開後サイズの破損はキャッシュ所有先で診断し、ストレージ障害と取消は引き続きrejectします。hitでも呼出側のSHA-256照合は必要です。既存の `get` の挙動と保存スキーマは変更しません。
+
+
 固定された npm `name@exact-version` のCDN配信を想定し、**cache first** とします。ハッシュで固定されたキャッシュがあればオンライン・オフラインを問わずCDNへ問い合わせません。キャッシュミス時のみ既存Remote Fetch Portが取得します。URLに `latest`、semver範囲、バージョン省略等の可変指定を使わないことをホスト側で保証してください。キャッシュの保持にはTTLを設けず、容量超過時のLRU、明示消去、ブラウザのストレージ削除のみで削除します。gzip展開後のSHA-256照合とunsandboxed実行認可は毎回必要です。
 
 
