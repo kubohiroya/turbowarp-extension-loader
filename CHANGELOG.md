@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.3
+
+- authoring controllerに `holdExtensionUpdates()` を追加。テスト等の読取り中は開発buildをsnapshot・承認・VM適用の前で保留し、最後の解放後に最新の未保存編集を含むsnapshotから直列に適用する。取消・作品切替・host破棄後の遅れた適用を防ぎ、session承認と通常のdigest信頼確認を維持する（[#61](https://github.com/kubohiroya/turbowarp-extension-loader/pull/61)）。
+- 製品のTest実行寿命への接続は後続。API・制約・切り戻しは[更新保留契約](docs/test-run-update-hold.ja.md)を参照。
+
 ## Unreleased
 
 - 機能拡張の更新後に元の作品を再読込できなくても、その間に別作品を開いていれば旧作品の復旧エラーを報告しない。復旧対象が同じ作品の場合は、更新直前の SB3 と復旧対象を確認する関数をエラーに保持する（turbowarp-plus-editor#901）。
