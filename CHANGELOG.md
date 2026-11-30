@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.4
+
+- 単一HTML出力ページの見出しを「TurboWarp Plus Editor 単一HTML出力」に、作品名がないときの既定タイトルを「TurboWarp Plus」にする（旧表記 TurboWarp-Plus）。
+
 ## 0.18.3
 
 - authoring controllerに `holdExtensionUpdates()` を追加。テスト等の読取り中は開発buildをsnapshot・承認・VM適用の前で保留し、最後の解放後に最新の未保存編集を含むsnapshotから直列に適用する。取消・作品切替・host破棄後の遅れた適用を防ぎ、session承認と通常のdigest信頼確認を維持する（[#61](https://github.com/kubohiroya/turbowarp-extension-loader/pull/61)）。
