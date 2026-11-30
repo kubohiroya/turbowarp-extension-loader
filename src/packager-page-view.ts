@@ -7,7 +7,7 @@ body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-seri
 `;
     const content = document.createElement('div');
     content.innerHTML = `<main>
-<h1>TurboWarp-Plus 単一HTML出力</h1>
+<h1>TurboWarp Plus Editor 単一HTML出力</h1>
 <p>Embedded・Remote拡張を検証して同梱し、ネット接続を必要としない1つのHTMLファイルにします。</p>
 <p class="note">生成前に拡張ごとの実行内容を確認します。配布されたHTMLを開く人にも実行許可を確認します。外部API・モデル・画像などの依存資産は自動で同梱できません。</p>
 <label>作品ファイル（SB3）<input type="file" accept=".sb3,application/x.scratch.sb3" data-testid="plus-package-file"></label>
@@ -23,7 +23,7 @@ body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-seri
 <a class="download" hidden data-testid="plus-package-download">生成したHTMLを保存</a>
 <p><a href="editor.html">Editorへ戻る</a></p>
 </main>`;
-    document.title = 'TurboWarp-Plus 単一HTML出力';
+    document.title = 'TurboWarp Plus Editor 単一HTML出力';
     content.querySelector<HTMLAnchorElement>('a[href="editor.html"]')!.href = editorURL;
     document.head.append(style);
     document.body.append(content);

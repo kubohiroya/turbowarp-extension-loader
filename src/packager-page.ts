@@ -39,13 +39,13 @@ export function mountPackagerPage(options: PackagerPageOptions) {
     const resources = document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!;
     const download = document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!;
     let input: unknown;
-    let title = 'TurboWarp-Plus';
+    let title = 'TurboWarp Plus';
     let currentURL: string | undefined;
     let pending = false;
     const setInput = (bytes: unknown, name: unknown) => {
         if (pending || disposed) return;
         input = bytes;
-        title = String(name || 'TurboWarp-Plus').replace(/\.sb3$/i, '');
+        title = String(name || 'TurboWarp Plus').replace(/\.sb3$/i, '');
         status.textContent = text.selected(title);
         generate.disabled = false;
         download.hidden = true;
