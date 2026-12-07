@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0
+
+- 単一HTML出力に、ホストが VM に組み込む拡張機能だけを使う作品を通す。`./packager-page` の `mountPackagerPage` と `./packager-handoff` の `createProjectPackager` に `builtinExtensions` を追加した。Plus Manifest がなくても、渡した ID の拡張機能を使い、独自の拡張機能の URL を持たない作品は、単一HTML出力ページで SB3 をそのまま HTML にする。`./packager` に `usesBuiltinExtensions` と `prepareBuiltinPackage` を追加した。`builtinExtensions` を渡さないホストの動作は変わらない（turbowarp-plus-editor#987）。
+
 ## 0.18.4
 
 - 単一HTML出力ページの見出しを「TurboWarp Plus Editor 単一HTML出力」に、作品名がないときの既定タイトルを「TurboWarp Plus」にする（旧表記 TurboWarp-Plus）。

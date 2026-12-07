@@ -6,7 +6,7 @@ import Zip from '@turbowarp/jszip';
 import {mountPackagerPage} from '@kubohiroya/turbowarp-extension-loader/packager-page';
 const {Packager}=createRequire(import.meta.url)('@turbowarp/packager');
 const tick=()=>new Promise(resolve=>setTimeout(resolve,5));
-function fixture() {
+function fixture(builtinExtensions?: string[]) {
     const dom=new JSDOM('',{url:'https://editor.test/plus-packager.html'});
     const view=dom.window;view.fetch=fetch;
     let created=0;const revoked:string[]=[];
@@ -17,7 +17,7 @@ function fixture() {
         createPackager:()=>new Packager(), runtimeBundle:'globalThis.TurboWarpPlusExtensionHost={installPlusExtensionHost:()=>({enabled:true})};',
         scaffoldingAssets:{scaffolding:'/* fixture */', 'scaffolding-min':'/* fixture */',addons:'/* fixture */'},
         ui:{requestApproval:async()=>true,diagnostics(){}},trusted:{catalog:{isTrustedCode:async()=>true},listDigests:async()=>[]},
-        embedProjectData:async bytes=>bytes,withBusy:async operation=>operation(),withoutBusy:async operation=>operation()});
+        embedProjectData:async bytes=>bytes,withBusy:async operation=>operation(),withoutBusy:async operation=>operation(),builtinExtensions});
     const send=(bytes: ArrayBuffer, changes: MessageEventInit = {})=>view.dispatchEvent(new view.MessageEvent('message',{origin:view.location.origin,source:opener as unknown as Window,
         data:{twPlusPackage:{type:'project',bytes,name:'Project.sb3'}},...changes}));
     return {dom,view,page,send,revoked,created:()=>created,button:()=>view.document.querySelector<HTMLButtonElement>('[data-testid="plus-package-generate"]')!};
@@ -64,4 +64,36 @@ test('generation suppresses duplicate clicks, replaces the download URL and revo
     f.button().click();await waitForDownload();
     assert.equal(f.created(),2);assert.deepEqual(f.revoked,['blob:generated-1']);
     f.page.dispose();assert.deepEqual(f.revoked,['blob:generated-1','blob:generated-2']);
+});
+
+test('a project without a manifest that uses only built-ins of the host is packaged unchanged', async t=>{
+    const stage={isStage:true,name:'Stage',variables:{},lists:{},broadcasts:{},blocks:{},comments:{},costumes:[],sounds:[],currentCostume:0,
+        volume:100,layerOrder:0,tempo:60,videoTransparency:50,videoState:'on',textToSpeechLanguage:null};
+    const archive=async (project: Record<string, unknown>)=>{
+        const zip=new Zip();
+        zip.file('project.json',JSON.stringify({targets:[stage],monitors:[],meta:{semver:'3.0.0',vm:'2.0.0',agent:'fixture'},...project}));
+        return zip.generateAsync({type:'arraybuffer'});
+    };
+    const generate=async (f: ReturnType<typeof fixture>, bytes: ArrayBuffer)=>{
+        f.send(bytes);
+        f.view.document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!.checked=true;
+        f.button().click();
+        for(let i=0;i<200;i++){
+            if(!f.view.document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!.hidden) break;
+            if(/Manifest/.test(f.view.document.querySelector('[role="status"]')!.textContent ?? '')) break;
+            await tick();
+        }
+        return f.view.document.querySelector('[role="status"]')!.textContent;
+    };
+    const builtin=await archive({extensions:['twplusactorstate'],extensionStorage:{twplusactorstate:{files:{'actor-states/start.yml':'x: 1'}}}});
+    const accepted=fixture(['twplusactorstate']);t.after(()=>accepted.dom.window.close());
+    await generate(accepted,builtin);
+    assert.equal(accepted.view.document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!.hidden,false);
+    assert.equal(accepted.created(),1);
+    const refused=fixture();t.after(()=>refused.dom.window.close());
+    assert.match(await generate(refused,builtin) ?? '',/Plus Manifest/);
+    assert.equal(refused.created(),0);
+    const custom=fixture(['twplusactorstate']);t.after(()=>custom.dom.window.close());
+    assert.match(await generate(custom,await archive({extensions:['twplusactorstate','x'],extensionURLs:{x:'https://example.test/x.js'}})) ?? '',/Plus Manifest/);
+    assert.equal(custom.created(),0);
 });

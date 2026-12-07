@@ -428,3 +428,5 @@ Editor 独自実装の移管元とライセンス確認は [EDITOR-MIGRATION.md]
 ### HTML出力とカタログ信頼（0.16.3）
 
 `./packager-page・./packager-handoff・./catalog-trust` が画面のDOM/CSS/文言、入力・生成・ダウンロードURL、同一origin/sourceの一回限り転送、カタログのキャッシュとダイジェスト照合を担当します。配布元の値とnativeコールバックを渡して使用します。由来・依存順・切り戻しは [移管記録](EDITOR-MIGRATION.md) を参照してください。
+
+ホストが VM に組み込む拡張機能は、`builtinExtensions` に ID を渡します（0.19.0）。Plus Manifest がない作品でも、渡した ID の拡張機能を使い、独自の拡張機能の URL を持たなければ、標準の Packager ではなく単一HTML出力ページに渡します。ページは作品の SB3 をそのまま HTML に入れます。組み込みの拡張機能は、ホストの実行時バンドルが作品の読み込み前に登録します。判定は `./packager` の `usesBuiltinExtensions`、出力の準備は `prepareBuiltinPackage` です。

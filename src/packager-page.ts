@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createFetchPort, type ResolvedCode, type Manifest} from './index.js';
-import {packagePlusHTML, packagerPageMessages, prepareOfflinePackage} from './packager.js';
+import {packagePlusHTML, packagerPageMessages, prepareBuiltinPackage, prepareOfflinePackage} from './packager.js';
 import {createProjectIO, type ArchiveLimits, type ZipConstructor} from './project-codec.js';
 import {createSessionTrustProvider, type SessionTrustOptions} from './session-trust.js';
 import {createPackagerPageView} from './packager-page-view.js';
@@ -18,6 +18,11 @@ export interface PackagerPageOptions {
     embedProjectData(bytes: Uint8Array, project: Record<string, unknown>): Promise<Uint8Array>;
     withBusy<T>(operation: () => Promise<T>): Promise<T>;
     withoutBusy<T>(operation: () => Promise<T>): Promise<T>;
+    /**
+     * IDs of the extensions the host's runtime bundle registers itself. A project without a Plus
+     * Manifest that uses one of them, and no custom extension URL, is packaged with that runtime.
+     */
+    builtinExtensions?: readonly string[];
 }
 
 export function mountPackagerPage(options: PackagerPageOptions) {
@@ -102,8 +107,10 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             status.textContent = text.verifying;
             const io = createProjectIO({zip: JSZip, ...extensionProjectArchiveOptions});
             const prepared = await io.prepare(input);
-            if (!prepared.manifest) throw new Error(text.noManifest);
-            const resourceDependencies = Object.fromEntries(prepared.manifest.extensions.map(spec => [spec.id, [] as never[]]));
+            const builtin = prepared.manifest ? null : await prepareBuiltinPackage(input, {zip: JSZip,
+                archiveOptions: extensionProjectArchiveOptions, builtinExtensions: options.builtinExtensions ?? []});
+            if (!prepared.manifest && !builtin) throw new Error(text.noManifest);
+            const resourceDependencies = Object.fromEntries((prepared.manifest?.extensions ?? []).map(spec => [spec.id, [] as never[]]));
             // A transient failure is retried for a few seconds; say so instead of looking stuck. How
             // many attempts there are in all comes from the Loader, so this page does not have to know
             // the retry settings to say "2 of 3".
@@ -117,7 +124,8 @@ export function mountPackagerPage(options: PackagerPageOptions) {
                     message: url
                 });
             };
-            const compiled = await prepareOfflinePackage(input, {
+            // A project of built-ins has no extension source to fetch: its bytes go into the HTML as they are.
+            const compiled = builtin ?? await prepareOfflinePackage(input, {
                 fetcher: createFetchPort(window.fetch.bind(window), {onRetry}), trustProvider, diagnostics: ui.diagnostics
             }, {zip: JSZip, archiveOptions: extensionProjectArchiveOptions, resourceDependencies});
             const embeddedProjectData = storage.value === 'embedded-data';

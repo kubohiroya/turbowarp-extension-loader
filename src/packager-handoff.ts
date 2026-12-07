@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createProjectIO, type ZipConstructor, type ArchiveLimits} from './project-codec.js';
+import {usesBuiltinExtensions} from './builtin-extensions.js';
 export interface PackagerHandoffOptions<VM> {
     enabled: boolean;
     readProject?(buffer: ArrayBuffer): Promise<boolean>;
@@ -10,12 +11,19 @@ export interface PackagerHandoffOptions<VM> {
     serialize(vm: VM): Promise<ArrayBuffer>;
     withBusy<T>(operation: () => Promise<T>): Promise<T>;
     reportError(error: unknown): void;
+    /** IDs of the extensions the host's packaged runtime registers itself; see `PackagerPageOptions`. */
+    builtinExtensions?: readonly string[];
 }
 export type PackageWindow = {closed?: boolean; location: {href: string}; close(): void;
     postMessage(message: unknown, origin: string, transfer: Transferable[]): void};
-export const createProjectPackager = <VM>({enabled, readProject, page, origin, serialize, withBusy, reportError, zip, archiveOptions}: PackagerHandoffOptions<VM>) => {
+export const createProjectPackager = <VM>({enabled, readProject, page, origin, serialize, withBusy, reportError, zip, archiveOptions,
+    builtinExtensions = []}: PackagerHandoffOptions<VM>) => {
     if (!enabled) return null;
-    readProject ??= async buffer => (await createProjectIO({zip, ...archiveOptions}).prepare(buffer)).manifest !== null;
+    // A project with a manifest is ours, and so is one that uses only extensions the host's runtime has.
+    readProject ??= async buffer => {
+        const prepared = await createProjectIO({zip, ...archiveOptions}).prepare(buffer, {shareArchive: builtinExtensions.length > 0});
+        return prepared.manifest !== null || usesBuiltinExtensions(prepared.originalArchive?.project, builtinExtensions);
+    };
     // The window being handed to, the bytes it has not asked for yet, and how to name them. The
     // name is read when the page asks, so it is the project's title at that moment.
     let pending: {window: PackageWindow; buffer: ArrayBuffer | null; name(): string} | null = null;
