@@ -3,6 +3,7 @@ import {createProjectIO, type ArchiveLimits, type ZipConstructor} from './projec
 import {collectVerifiedCodes as collect} from './verified-code.js';
 import {readPreparedProject as decodePrepared} from './project-data.js';
 import {MAX_LEGACY_DATA_URL_LENGTH} from './limits.js';
+import {usesBuiltinExtensions} from './builtin-extensions.js';
 
 export interface DistributionMetadata {license?: string; copyright?: string; provenance?: string}
 export interface ConversionOptions {
@@ -165,6 +166,26 @@ export async function prepareOfflinePackage(input: unknown, ports: PackagingPort
     return Object.freeze({...result, offline: true});
 }
 
+export interface BuiltinPackageOptions {zip: ZipConstructor; archiveOptions?: ArchiveLimits; builtinExtensions: readonly string[]; signal?: AbortSignal}
+const noExtensions: Manifest = Object.freeze({schemaVersion: 1, extensions: Object.freeze([])}) as Manifest;
+/**
+ * The offline package of a project that has no Plus Manifest and uses only the host's built-in
+ * extensions: its bytes go into the HTML unchanged, with no extension source to embed. Resolves with
+ * null for any other project, which then needs a manifest or the standard Packager.
+ */
+export async function prepareBuiltinPackage(input: unknown, {zip, archiveOptions, builtinExtensions, signal}: BuiltinPackageOptions):
+    Promise<(ConvertedProject & {readonly offline: true}) | null> {
+    const prepared = await createProjectIO({zip, ...archiveOptions}).prepare(input, {signal, shareArchive: true});
+    // Without the verified archive view (a BOM or a nested project.json), the project is not read here.
+    const project = prepared.originalArchive?.project;
+    if (prepared.manifest || !usesBuiltinExtensions(project, builtinExtensions)) return null;
+    const bytes = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) :
+        input instanceof Blob ? new Uint8Array(await input.arrayBuffer()) : null;
+    if (!bytes) return null;
+    return Object.freeze({manifest: noExtensions, lock: Object.freeze({schemaVersion: 1 as const, previousLock: null, extensions: Object.freeze([])}),
+        project: project as Record<string, unknown>, projectBytes: bytes.slice(), artifacts: Object.freeze({}), offline: true as const});
+}
+
 /** Migrate a legacy Data URL only after the host explicitly pins and approves its bytes. */
 export async function migrateLegacyDataURL({id, url, sha256, metadata}: LegacyDataURL, ports: PackagingPorts,
     options: {signal?: AbortSignal; loaderOptions?: LoaderOptions} = {}): Promise<MigratedDataURL> {
@@ -197,6 +218,7 @@ export function restrictOfflineHTML(html: string): string {
     return html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}\n<meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }
 export {packagerPageMessages} from './packager-messages.js';
+export {usesBuiltinExtensions} from './builtin-extensions.js';
 
 /** How a single offline Plus HTML is configured. */
 export interface PlusPackagerOptions {

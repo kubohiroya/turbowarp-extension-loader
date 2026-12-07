@@ -39,3 +39,26 @@ test('claim cancels the upstream import before navigation; serialization errors 
     await broken.open({popup:f.popup,vm:{},name:()=>'',fallbackURL:''});
     assert.equal(f.popup.closed,true); assert.deepEqual(f.errors,[failure]);
 });
+test('a project without a manifest goes to the Plus Packager only when it uses a built-in of the host', async () => {
+    const sb3 = async (project: Record<string, unknown>) => {
+        const zip = new Zip();
+        zip.file('project.json', JSON.stringify({targets: [], monitors: [], meta: {semver: '3.0.0'}, ...project}));
+        return zip.generateAsync({type: 'arraybuffer'});
+    };
+    const route = async (bytes: ArrayBuffer, builtinExtensions?: string[]) => {
+        const f = fixture();
+        const {readProject: _, ...options} = f.options;
+        const packager = createProjectPackager({...options, serialize: async () => bytes, builtinExtensions})!;
+        await packager.open({popup: f.popup, vm: {}, name: () => '', fallbackURL: 'https://packager.test'});
+        return f.popup.location.href;
+    };
+    const plus = 'https://editor.test/plus-packager.html';
+    const builtin = await sb3({extensions: ['pen', 'twplusactorstate']});
+    assert.equal(await route(builtin, ['twplusactorstate']), plus);
+    assert.equal(await route(builtin), 'https://packager.test', 'without the option, the upstream route is kept');
+    assert.equal(await route(await sb3({extensions: ['pen']}), ['twplusactorstate']), 'https://packager.test');
+    // A custom extension URL needs a source the built-in runtime does not have.
+    assert.equal(await route(await sb3({extensions: ['twplusactorstate', 'custom'], extensionURLs: {custom: 'https://example.test/x.js'}}),
+        ['twplusactorstate']), 'https://packager.test');
+    assert.equal(await route(await sb3({extensions: [], turboWarpPlus: {schemaVersion: 1, extensions: []}}), ['twplusactorstate']), plus);
+});
