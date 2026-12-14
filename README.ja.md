@@ -425,6 +425,16 @@ Editor 独自実装の移管元とライセンス確認は [EDITOR-MIGRATION.md]
 `./scratch-vm/project-size-gate` は通常上限と許可後の上限の間にある作品を判定し、呼び出しごとに同意を確認します。上限値と確認 UI はホストが渡します。
 
 
+`./scratch-vm/project-size-gate` の `gateProjectSize(io, {standard, ceiling, confirm})` は、project IO の前に確認を置きます。`standard` の上限内の作品は確認なしで開きます。`standard` を超え `ceiling` 以内の作品は、展開せずに大きさを測り（ZIP は central directory、JSON は長さ）、開くたびに `confirm({bytes, limit}, signal)` で確認します。`ceiling` も超える作品（圧縮率超過を含む）は `prepare` に任せ、そこで拒否されます。測る部分だけは `measureOversizedProject` です。
+
+`./scratch-vm/catalog-settings` の `readPlusCatalogSettings(vm, entries)` は、作品がすでに名指ししているカタログの項目ごとに、確認画面の初期値 `{execution, loading}` を `{decisions}` で返します（実行方法は VM から、読み込み方は作品の Manifest から読みます）。`applyPlusCatalogSettings(vm, {entries, decisions}, {signal})` は、依存順の選択を 1 回のホスト transaction で適用します。実行方法（`MISSING_EXECUTION`）や読み込み形式（`MISSING_LOADING`）が欠けていれば既定値で補わず拒否し、VM に Loader が入っていなければ `LOADER_DISABLED` を投げます。
+
+`./scratch-vm/catalog-load` の default export は、確認済みで依存が先に並んだカタログの項目を、信頼を保存せずに VM 経由で読み込みます：`(vm, entries, choices, {beginReview, canLoad})` は、利用可能になった ID を返します。`choices` は項目の URL から `deny`・`sandboxed`・`unsandboxed` への対応で、欠けていればエラーです。拒否された、または許可されなかった拡張機能に依存するものは読み込まれません。
+
+`./catalog-trust` の `createTrustedCatalog({readCatalog, parseCatalog, timeoutMs})` はカタログをキャッシュし（読み込みの既定のタイムアウトは 15 秒）、`isTrustedURL(url)`・`isTrustedURLDigest(url, digest)`・`isTrustedCode(code)`（カタログに載った URL と、載っていればその SHA-256）に答えます。`ready()` は最初の読み込みを待ち、`listedDigests` はカタログが載せるダイジェストの生きた集合で、IndexedDB キャッシュの `sharedDigests` に渡せます。読み込みに失敗した間は何も信頼せず、次の確認でもう一度読みます。`listTrustedDigests(catalog, manifest)` は、Manifest の拡張機能のうちカタログに載るもののダイジェストを返します。
+
+`./packager-page` の `mountPackagerPage(options)` は単一HTML出力ページ（ファイル入力・生成・ダウンロードリンク・承認と処理中の状態）を載せます。`./packager-handoff` の `createProjectPackager(options)`（`enabled` でなければ `null`）は、Editor が Packager ボタンのために開いたウィンドウを引き継ぎ、直列化した作品を同一の origin とウィンドウにだけ一度渡し、このパッケージの作品でなければ元の Packager へ回します。`connectProjectPackager(packager, getVM, getTitle)` はそれを実行中の VM と作品の題名につなぎます。
+
 ### HTML出力とカタログ信頼（0.16.3）
 
 `./packager-page・./packager-handoff・./catalog-trust` が画面のDOM/CSS/文言、入力・生成・ダウンロードURL、同一origin/sourceの一回限り転送、カタログのキャッシュとダイジェスト照合を担当します。配布元の値とnativeコールバックを渡して使用します。由来・依存順・切り戻しは [移管記録](EDITOR-MIGRATION.md) を参照してください。
