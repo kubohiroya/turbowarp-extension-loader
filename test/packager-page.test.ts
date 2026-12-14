@@ -6,6 +6,15 @@ import Zip from '@turbowarp/jszip';
 import {mountPackagerPage} from '@kubohiroya/turbowarp-extension-loader/packager-page';
 const {Packager}=createRequire(import.meta.url)('@turbowarp/packager');
 const tick=()=>new Promise(resolve=>setTimeout(resolve,5));
+// Generation reads, verifies and zips the project asynchronously, which takes far longer on a busy
+// machine. Wait for the page's outcome; the deadline only bounds a hang.
+const waitFor=async (done: ()=>boolean, describe: ()=>string, timeoutMs=15_000)=>{
+    const deadline=Date.now()+timeoutMs;
+    while(!done()) {
+        if(Date.now()>deadline) assert.fail(describe());
+        await tick();
+    }
+};
 function fixture(builtinExtensions?: string[]) {
     const dom=new JSDOM('',{url:'https://editor.test/plus-packager.html'});
     const view=dom.window;view.fetch=fetch;
@@ -35,8 +44,10 @@ test('a project without a manifest is refused without creating a download URL', 
     const zip=new Zip();zip.file('project.json',JSON.stringify({targets:[]}));
     f.send(await zip.generateAsync({type:'arraybuffer'}));
     f.view.document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!.checked=true;
-    f.button().click();await tick();await tick();
-    assert.match(f.view.document.querySelector('[role="status"]')!.textContent,/Plus Manifest/);
+    f.button().click();
+    const status=()=>f.view.document.querySelector('[role="status"]')!.textContent ?? '';
+    await waitFor(()=>/Plus Manifest/.test(status()) && !f.button().disabled,status);
+    assert.match(status(),/Plus Manifest/);
     assert.equal(f.created(),0);assert.equal(f.button().disabled,false);
 });
 
@@ -47,13 +58,8 @@ test('generation suppresses duplicate clicks, replaces the download URL and revo
         costumes:[],sounds:[],currentCostume:0,volume:100,layerOrder:0,tempo:60,videoTransparency:50,videoState:'on',textToSpeechLanguage:null}],
         monitors:[],extensions:[],extensionURLs:{},meta:{semver:'3.0.0',vm:'2.0.0',agent:'fixture'},turboWarpPlus:{schemaVersion:1,extensions:[]}}));
     const archive=await zip.generateAsync({type:'arraybuffer'});
-    const waitForDownload=async () => {
-        for(let i=0;i<100;i++) {
-            if (!f.view.document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!.hidden) return;
-            await tick();
-        }
-        assert.fail(f.view.document.querySelector('[role="status"]')!.textContent ?? 'download missing');
-    };
+    const waitForDownload=()=>waitFor(()=>!f.view.document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!.hidden,
+        ()=>f.view.document.querySelector('[role="status"]')!.textContent ?? 'download missing');
     f.send(archive);
     f.view.document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!.checked=true;
     f.button().click();f.button().click();
@@ -78,12 +84,9 @@ test('a project without a manifest that uses only built-ins of the host is packa
         f.send(bytes);
         f.view.document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!.checked=true;
         f.button().click();
-        for(let i=0;i<200;i++){
-            if(!f.view.document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!.hidden) break;
-            if(/Manifest/.test(f.view.document.querySelector('[role="status"]')!.textContent ?? '')) break;
-            await tick();
-        }
-        return f.view.document.querySelector('[role="status"]')!.textContent;
+        const status=()=>f.view.document.querySelector('[role="status"]')!.textContent ?? '';
+        await waitFor(()=>!f.view.document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!.hidden || /Manifest/.test(status()),status);
+        return status();
     };
     const builtin=await archive({extensions:['twplusactorstate'],extensionStorage:{twplusactorstate:{files:{'actor-states/start.yml':'x: 1'}}}});
     const accepted=fixture(['twplusactorstate']);t.after(()=>accepted.dom.window.close());
