@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.2
+
+- Node.js 22.18.0 以降で使えるようにした（`engines.node` を `^22.18.0 || >=24` に広げ、CI に Node.js 22.18.0 のジョブを追加）。API と実行時の動作は変わらない。切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.1` に固定。
+
 ## 0.19.0
 
 - 単一HTML出力に、ホストが VM に組み込む拡張機能だけを使う作品を通す。`./packager-page` の `mountPackagerPage` と `./packager-handoff` の `createProjectPackager` に `builtinExtensions` を追加した。Plus Manifest がなくても、渡した ID の拡張機能を使い、独自の拡張機能の URL を持たない作品は、単一HTML出力ページで SB3 をそのまま HTML にする。`./packager` に `usesBuiltinExtensions` と `prepareBuiltinPackage` を追加した。`builtinExtensions` を渡さないホストの動作は変わらない（turbowarp-plus-editor#987）。
