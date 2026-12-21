@@ -14,7 +14,7 @@ export interface PackagerPageOptions {
     runtimeBundle: string;
     scaffoldingAssets: Record<string, string>;
     ui: {requestApproval: SessionTrustOptions['requestApproval']; diagnostics: (event: {type: string; [key: string]: unknown}) => void};
-    trusted: {catalog: {isTrustedCode(code: ResolvedCode): Promise<boolean>}; listDigests(manifest: Manifest): Promise<string[]>};
+    trusted: {catalog: {isRevoked?(sha256: string): Promise<boolean>; isTrustedCode(code: ResolvedCode): Promise<boolean>}; listDigests(manifest: Manifest): Promise<string[]>};
     embedProjectData(bytes: Uint8Array, project: Record<string, unknown>): Promise<Uint8Array>;
     withBusy<T>(operation: () => Promise<T>): Promise<T>;
     withoutBusy<T>(operation: () => Promise<T>): Promise<T>;
@@ -102,7 +102,8 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         // What the host's catalog lists is trusted like TurboWarp's official gallery, as in the Editor.
         const trusted = plusTrustedExtensions.catalog;
         const trustProvider = createSessionTrustProvider({requestApproval: async (code, options) =>
-            await trusted.isTrustedCode(code) || withoutWaitCursor(document, () => ui.requestApproval(code, options))});
+            !(await trusted.isRevoked?.(code.actualSHA256)) &&
+            (await trusted.isTrustedCode(code) || withoutWaitCursor(document, () => ui.requestApproval(code, options)))});
         try {
             status.textContent = text.verifying;
             const io = createProjectIO({zip: JSZip, ...extensionProjectArchiveOptions});

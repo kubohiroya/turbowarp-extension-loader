@@ -437,6 +437,10 @@ Editor 独自実装の移管元とライセンス確認は [EDITOR-MIGRATION.md]
 
 `./catalog-trust` の `createTrustedCatalog({readCatalog, parseCatalog, timeoutMs})` はカタログをキャッシュし（読み込みの既定のタイムアウトは 15 秒）、`isTrustedURL(url)`・`isTrustedURLDigest(url, digest)`・`isTrustedCode(code)`（カタログに載った URL と、載っていればその SHA-256）に答えます。`ready()` は最初の読み込みを待ち、`listedDigests` はカタログが載せるダイジェストの生きた集合で、IndexedDB キャッシュの `sharedDigests` に渡せます。読み込みに失敗した間は何も信頼せず、次の確認でもう一度読みます。`listTrustedDigests(catalog, manifest)` は、Manifest の拡張機能のうちカタログに載るもののダイジェストを返します。
 
+ホストが `releases: {scope: '@kubohiroya'}` を渡すと、公式の版付き npm 配布物を検証できます。現行カタログの拡張 ID、パッケージ、ファイルパス、実行権限に照らして作品の要求を確認し、作品が指定した完全な版番号の URL を使います。別の版はリダイレクトを拒否して取得し、配布されたバイト列の SHA-256 を照合します。作品内のハッシュだけでは自動許可しません。キャッシュから読み込んだ場合も同じです。失効済みの SHA-256 はカタログの `revoked` に列挙します。
+
+一括確認で渡される取得元とハッシュを元の要求に結び付けるため、VM ホストは各項目を `bindReview(spec)` に渡してから画面を開きます。旧経路や未確認の権限は自動許可せず、通常の確認に進みます。設定を省略すると従来のカタログ照合を使います。
+
 `./packager-page` の `mountPackagerPage(options)` は単一HTML出力ページ（ファイル入力・生成・ダウンロードリンク・承認と処理中の状態）を載せます。`./packager-handoff` の `createProjectPackager(options)`（`enabled` でなければ `null`）は、Editor が Packager ボタンのために開いたウィンドウを引き継ぎ、直列化した作品を同一の origin とウィンドウにだけ一度渡し、このパッケージの作品でなければ元の Packager へ回します。`connectProjectPackager(packager, getVM, getTitle)` はそれを実行中の VM と作品の題名につなぎます。
 
 ### HTML出力とカタログ信頼（0.16.3）
