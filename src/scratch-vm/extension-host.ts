@@ -51,6 +51,8 @@ const digestTrustedCatalog = (digests: string[] | undefined) => {
 };
 
 interface TrustCatalog {
+    bindReview?(spec: ExtensionSpec): void;
+    isRevoked?(sha256: string): Promise<boolean>;
     isTrustedURL(url: string): Promise<boolean>;
     isTrustedCode(code: ResolvedCode): Promise<boolean>;
 }
@@ -102,7 +104,7 @@ export function createScratchVMExtensionHost<Channel extends ReviewChannelPort>(
     }: ExtensionHostOptions = {}) {
         if (enabled !== true) return Object.freeze({enabled: false, dispose: async () => {}});
         // A single HTML has no catalog to read; its build embeds the digests the catalog listed.
-        const trusted = trustedCatalog === null && Array.isArray(trustedDigests) ?
+        const trusted: TrustCatalog | null = trustedCatalog === null && Array.isArray(trustedDigests) ?
             digestTrustedCatalog(trustedDigests) : trustedCatalog;
         const createUI = (language: string) => createPermissionUI(document, language, {showDiagnostics, onDiagnostic: report});
         let uiLocale = getLocale?.() ?? locale;
@@ -174,6 +176,7 @@ export function createScratchVMExtensionHost<Channel extends ReviewChannelPort>(
         const trustProvider: typeof sessionTrust = Object.freeze({
             ...sessionTrust,
             async authorize (code: ResolvedCode, options?: {signal?: AbortSignal}) {
+                if (await trusted?.isRevoked?.(code.actualSHA256)) return {allowed: false};
                 if (answered(code) === false) return {allowed: false};
                 if (locallyApproved(code)) {
                     options?.signal?.throwIfAborted();
@@ -198,6 +201,7 @@ export function createScratchVMExtensionHost<Channel extends ReviewChannelPort>(
          * @returns {Promise<object>} `declineCaching` for `load()`, and `release` once it settles.
          */
         const review = async (manifest: Manifest, run: () => Promise<unknown>, signal: AbortSignal) => {
+            for (const spec of manifest.extensions) trusted?.bindReview?.(spec);
             const channel = openReview(vm, {...manifest, extensions: manifest.extensions.filter(spec => !locallyApproved(spec) &&
                 !(isDevelopmentLoad() && sessionTrust.hasApproval(spec)))}, path =>
                 projectIO.embeddedReader.read(path, {signal, maxBytes: loaderOptions?.maxBytes}));

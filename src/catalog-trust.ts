@@ -1,23 +1,41 @@
 // SPDX-License-Identifier: MPL-2.0
-export interface CatalogEntry {url: string; sha256?: string; variants?: readonly {url: string; sha256: string}[]}
+import {releaseVerifier, type ReleasePolicy, type ReleaseCode} from './pinned-releases.js';
+export interface CatalogEntry {
+    id?: string;
+    metadata?: {package?: string; unsandboxed?: string};
+    url: string;
+    sha256?: string;
+    variants?: readonly {url: string; sha256: string}[];
+}
 export interface CatalogTrustOptions {
     readCatalog(signal: AbortSignal): Promise<unknown>;
     parseCatalog(data: unknown): readonly CatalogEntry[];
     timeoutMs?: number;
+    releases?: ReleasePolicy;
 }
-interface CatalogSnapshot {urls: Set<string>; digests: Map<string, string>; listedDigests: Set<string>}
-type CatalogCode = {source?: {type: string; url?: string}; actualSHA256: string};
-const empty: CatalogSnapshot = Object.freeze({urls: new Set<string>(), digests: new Map<string, string>(), listedDigests: new Set<string>()});
+interface CatalogSnapshot {
+    revoked: Set<string>;
+    verify?: ReturnType<typeof releaseVerifier>;
+    urls: Set<string>;
+    digests: Map<string, string>;
+    listedDigests: Set<string>;
+}
+type CatalogCode = ReleaseCode;
+const empty: CatalogSnapshot = Object.freeze({
+    revoked: new Set<string>(), urls: new Set<string>(), digests: new Map<string, string>(), listedDigests: new Set<string>()
+});
 
 export const createTrustedCatalog = ({
     readCatalog,
     parseCatalog,
+    releases,
     timeoutMs = 15000
 }: CatalogTrustOptions) => {
     let pending: Promise<CatalogSnapshot> | null = null;
     // The digests the catalog lists, filled each time it is read and kept between reads: the
     // editor's cache files these as shared (no one project's), and reads this set at each write.
-    const listedDigests = new Set();
+    const listedDigests = new Set<string>();
+    const reviews = new WeakMap<object, {id: string; execution: string; sha256: string}>();
     const load = () => {
         if (!pending) {
             const controller = new AbortController();
@@ -27,17 +45,25 @@ export const createTrustedCatalog = ({
                 .then(data => {
                     const urls = new Set<string>();
                     const digests = new Map<string, string>();
-                    for (const item of parseCatalog(data)) {
+                    const entries = parseCatalog(data);
+                    const rows = releases ? (data as {revoked?: unknown}).revoked : undefined;
+                    if (rows !== undefined && (!Array.isArray(rows) || rows.some(row =>
+                        typeof row !== 'string' || !/^[a-f0-9]{64}$/u.test(row)))) throw new Error('Invalid revocations');
+                    const revoked = new Set<string>(rows as string[] | undefined);
+                    const allowed = entries.filter(item => !item.sha256 || !revoked.has(item.sha256));
+                    const verify = releases && releaseVerifier(allowed, releases, timeoutMs);
+                    for (const item of allowed) {
                         urls.add(item.url);
                         if (item.sha256) digests.set(item.url, item.sha256);
                         for (const variant of item.variants ?? []) {
+                            if (revoked.has(variant.sha256)) continue;
                             urls.add(variant.url);
                             digests.set(variant.url, variant.sha256);
                         }
                     }
                     listedDigests.clear();
                     for (const digest of digests.values()) listedDigests.add(digest);
-                    return {urls, digests, listedDigests: new Set(digests.values())};
+                    return {urls, digests, revoked, verify, listedDigests: new Set(digests.values())};
                 })
                 .catch(() => {
                     pending = null;
@@ -53,6 +79,13 @@ export const createTrustedCatalog = ({
          * read, then refilled on each read. A failed read leaves the last one in place.
          */
         listedDigests,
+        // The review UI passes only source and digest. Keep its manifest identity outside project data.
+        bindReview (spec: {source: object; id: string; execution: string; sha256: string}) {
+            reviews.set(spec.source, {id: spec.id, execution: spec.execution, sha256: spec.sha256});
+        },
+        async isRevoked (sha256: string) {
+            return (await load()).revoked.has(sha256);
+        },
         /**
          * Wait for the catalog's read, starting it if no trust check has yet, so `listedDigests`
          * is filled. A read that fails settles too, and the next check reads again.
@@ -76,7 +109,13 @@ export const createTrustedCatalog = ({
          * @returns {Promise<boolean>} True when the code is the catalog's listed code.
          */
         async isTrustedCode (code: CatalogCode) {
-            const {urls, digests, listedDigests} = await load();
+            const {urls, digests, listedDigests, revoked, verify} = await load();
+            if (revoked.has(code.actualSHA256)) return false;
+            if (releases && code.source?.type.startsWith('remote-')) {
+                const {type, url} = code.source;
+                if (!verify || !url || (type !== 'remote-cacheable' && type !== 'remote-non-cacheable')) return false;
+                return verify(url, {...reviews.get(code.source), ...code});
+            }
             // Both remote forms name a URL; which of them decides only whether a copy may be kept
             // in the opener's browser, which has nothing to do with what this build stands behind.
             if (code.source && code.source.type.startsWith('remote-') && typeof code.source.url === 'string' && urls.has(code.source.url)) {
@@ -88,10 +127,13 @@ export const createTrustedCatalog = ({
     });
 };
 
-export const listTrustedDigests = async (catalog: Pick<ReturnType<typeof createTrustedCatalog>, 'isTrustedCode'>, manifest: {extensions: readonly {source: CatalogCode['source']; sha256: string}[]}) => {
+export const listTrustedDigests = async (
+    catalog: Pick<ReturnType<typeof createTrustedCatalog>, 'isTrustedCode'>,
+    manifest: {extensions: readonly (Omit<CatalogCode, 'actualSHA256'> & {sha256: string})[]}
+) => {
     const listed: string[] = [];
     for (const spec of manifest.extensions) {
-        if (await catalog.isTrustedCode({source: spec.source, actualSHA256: spec.sha256})) listed.push(spec.sha256);
+        if (await catalog.isTrustedCode({...spec, actualSHA256: spec.sha256})) listed.push(spec.sha256);
     }
     return [...new Set(listed)];
 };
