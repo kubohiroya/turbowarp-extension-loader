@@ -52,7 +52,11 @@ test('unapproved identities, execution, paths, aliases and origins never start a
     assert.equal(await catalog.isTrustedCode({...code, id: 'other'}), false);
     assert.equal(await catalog.isTrustedCode({...code, execution: 'bad'}), false);
     assert.deepEqual(requests, []);
-    const restricted = fixture({unsandboxed: 'unknown'});
+    // Only a declaration that the extension needs no such privilege makes one a question.
+    for (const unsandboxed of ['unknown', 'optional']) {
+        assert.equal(await fixture({unsandboxed}).catalog.isTrustedCode(code), true);
+    }
+    const restricted = fixture({unsandboxed: 'not-needed'});
     assert.equal(await restricted.catalog.isTrustedCode(code), false);
     assert.deepEqual(restricted.requests, []);
     assert.equal(await restricted.catalog.isTrustedCode({...code, execution: 'sandboxed'}), true);
@@ -100,4 +104,67 @@ test('an explicit catalog approval does not grant its origin or a different ID',
     assert.equal(await catalog.isTrustedCode(listed), true);
     assert.equal(await catalog.isTrustedCode({...listed, id: 'other'}), false);
     assert.equal(await catalog.isTrustedCode({...listed, source: {...listed.source, url: address + '?other'}}), false);
+});
+
+const lists = 'https://data.jsdelivr.com/v1/packages/npm/' + pkg;
+const listed = (digest: string) => Buffer.from(digest, 'hex').toString('base64');
+function embeddedFixture({revoked = [] as string[], unsandboxed = 'unknown', served = bytes, versions = ['1.3.0', '1.2.4-beta.1', '1.2.3', '1.2.2'],
+    files = {'1.2.3': '/dist/variant.js'} as Record<string, string>, fail = (_: string): boolean => false} = {}) {
+    const requests: string[] = [];
+    const catalog = createTrustedCatalog({
+        readCatalog: async () => ({revoked}),
+        parseCatalog: () => [{id: spec.id, metadata: {package: pkg, unsandboxed}, sha256: 'd'.repeat(64),
+            url: base + '1.3.0/dist/main.js', variants: [{url: base + '1.3.0/dist/variant.js', sha256: latest}]}],
+        releases: {scope: '@kubohiroya', fetcher: {async fetch (address) {
+            requests.push(address);
+            if (fail(address)) throw new Error('offline');
+            const version = /@([^@/]+)\?structure=flat$/u.exec(address)?.[1];
+            const body = address === lists ? {versions: versions.map(item => ({version: item}))} :
+                version ? {files: files[version] ? [{name: files[version], hash: listed(sha256)}] : []} : null;
+            return {bytes: body ? new TextEncoder().encode(JSON.stringify(body)) : served, finalURL: address, redirects: []};
+        }}}
+    });
+    return {catalog, requests};
+}
+const embedded = {id: spec.id, execution: 'unsandboxed', actualSHA256: sha256, sha256, source: {type: 'embedded-data'}};
+
+test('an earlier official release embedded in a project needs no approval', async () => {
+    for (const type of ['embedded-data', 'embedded-file']) {
+        const {catalog, requests} = embeddedFixture();
+        const source = {type};
+        // The review passes no identity until it is bound to the manifest's own row.
+        assert.equal(await catalog.isTrustedCode({source, actualSHA256: sha256}), false);
+        assert.equal(requests.length, 0);
+        catalog.bindReview({source, id: spec.id, execution: 'unsandboxed', sha256});
+        assert.equal(await catalog.isTrustedCode({source, actualSHA256: sha256}), true);
+        assert.equal(await catalog.isTrustedCode({...embedded, source}), true);
+        assert.equal(requests.filter(address => address === url).length, 1);
+        assert.equal(new Set(requests).size, requests.length);
+        assert.equal(requests.some(address => address.includes('beta')), false);
+    }
+});
+
+test('embedded code is not trusted on a file list, an ID or a path alone', async () => {
+    // The list names a match, but the published bytes are different.
+    assert.equal(await embeddedFixture({served: new TextEncoder().encode('other')}).catalog.isTrustedCode(embedded), false);
+    // The same bytes under a file the catalog does not list as this extension's entry point.
+    assert.equal(await embeddedFixture({files: {'1.2.3': '/dist/other.js'}}).catalog.isTrustedCode(embedded), false);
+    assert.equal(await embeddedFixture({files: {}}).catalog.isTrustedCode(embedded), false);
+    assert.equal(await embeddedFixture({files: {'1.2.4-beta.1': '/dist/variant.js'}}).catalog.isTrustedCode(embedded), false);
+    assert.equal(await embeddedFixture({unsandboxed: 'not-needed'}).catalog.isTrustedCode(embedded), false);
+    const other = embeddedFixture();
+    assert.equal(await other.catalog.isTrustedCode({...embedded, id: 'other'}), false);
+    const revoked = embeddedFixture({revoked: [sha256]});
+    assert.equal(await revoked.catalog.isTrustedCode(embedded), false);
+    assert.deepEqual([...other.requests, ...revoked.requests], []);
+});
+
+test('an unreadable release list asks, and is read again next time', async () => {
+    let offline = true;
+    const {catalog} = embeddedFixture({fail: () => offline});
+    assert.equal(await catalog.isTrustedCode(embedded), false);
+    offline = false;
+    assert.equal(await catalog.isTrustedCode(embedded), true);
+    // One version's missing list does not hide a match in another.
+    assert.equal(await embeddedFixture({fail: address => address.includes('@1.3.0?')}).catalog.isTrustedCode(embedded), true);
 });
