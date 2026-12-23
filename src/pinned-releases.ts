@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createFetchPort, type FetchPort} from './index.js';
 import {DEFAULT_ENTRY_BYTES} from './limits.js';
+import {releaseLocator} from './release-locator.js';
 import type {CatalogEntry} from './catalog-trust.js';
 
 export type ReleaseCode = {
@@ -21,6 +22,7 @@ export function releaseVerifier(entries: readonly CatalogEntry[], policy: Releas
     const current = new Map<string, {id: string; sha256: string}>();
     const fetcher = policy.fetcher ?? createFetchPort();
     const verified = new Map<string, Promise<string>>();
+    const locate = releaseLocator(fetcher, timeoutMs);
     for (const entry of entries) {
         for (const {url, sha256} of [entry, ...(entry.variants ?? [])]) {
             const path = route(url, policy.scope);
@@ -45,16 +47,20 @@ export function releaseVerifier(entries: readonly CatalogEntry[], policy: Releas
         return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
     };
 
-    return async (url: string, code: ReleaseCode) => {
-        if (!code.id || !/^[a-f0-9]{64}$/u.test(code.actualSHA256) ||
-            (code.sha256 !== undefined && code.sha256 !== code.actualSHA256) ||
-            (code.execution !== 'sandboxed' && code.execution !== 'unsandboxed')) return false;
+    const wellFormed = (code: ReleaseCode) => Boolean(code.id) && /^[a-f0-9]{64}$/u.test(code.actualSHA256) &&
+        (code.sha256 === undefined || code.sha256 === code.actualSHA256) &&
+        (code.execution === 'sandboxed' || code.execution === 'unsandboxed');
+    // An official release opens without a question unless its own declaration says it needs no such privilege.
+    const allows = (entry: CatalogEntry, code: ReleaseCode) =>
+        code.execution !== 'unsandboxed' || entry.metadata?.unsandboxed !== 'not-needed';
+
+    const verify = async (url: string, code: ReleaseCode) => {
+        if (!wellFormed(code)) return false;
         const listed = current.get(url);
         if (listed) return listed.id === code.id && listed.sha256 === code.actualSHA256;
         const path = route(url, policy.scope);
         const entry = path && routes.get(path.key);
-        if (!entry || code.id !== entry.id) return false;
-        if (code.execution === 'unsandboxed' && entry.metadata?.unsandboxed !== 'required') return false;
+        if (!entry || code.id !== entry.id || !allows(entry, code)) return false;
         try {
             if (!verified.has(url)) {
                 if (verified.size >= 128) verified.delete(verified.keys().next().value!);
@@ -66,4 +72,20 @@ export function releaseVerifier(entries: readonly CatalogEntry[], policy: Releas
             return false;
         }
     };
+    /**
+     * Whether code a project carries itself is a published release of a listed entry point.
+     * Embedded code names no address, so the published file lists say which release to compare it
+     * with. They only choose the address: the bytes served there decide, exactly as for a remote.
+     */
+    const verifyEmbedded = async (code: ReleaseCode) => {
+        if (!wellFormed(code)) return false;
+        for (const [key, entry] of routes) {
+            if (entry.id !== code.id || !allows(entry, code)) continue;
+            const pkg = entry.metadata!.package!;
+            const url = await locate(pkg, key.slice(pkg.length + 1), code.actualSHA256);
+            if (url && await verify(url, code)) return true;
+        }
+        return false;
+    };
+    return {verify, verifyEmbedded};
 }

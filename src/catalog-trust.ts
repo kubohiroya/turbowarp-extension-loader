@@ -15,7 +15,7 @@ export interface CatalogTrustOptions {
 }
 interface CatalogSnapshot {
     revoked: Set<string>;
-    verify?: ReturnType<typeof releaseVerifier>;
+    releases?: ReturnType<typeof releaseVerifier>;
     urls: Set<string>;
     digests: Map<string, string>;
     listedDigests: Set<string>;
@@ -51,7 +51,7 @@ export const createTrustedCatalog = ({
                         typeof row !== 'string' || !/^[a-f0-9]{64}$/u.test(row)))) throw new Error('Invalid revocations');
                     const revoked = new Set<string>(rows as string[] | undefined);
                     const allowed = entries.filter(item => !item.sha256 || !revoked.has(item.sha256));
-                    const verify = releases && releaseVerifier(allowed, releases, timeoutMs);
+                    const verifier = releases && releaseVerifier(allowed, releases, timeoutMs);
                     for (const item of allowed) {
                         urls.add(item.url);
                         if (item.sha256) digests.set(item.url, item.sha256);
@@ -63,7 +63,7 @@ export const createTrustedCatalog = ({
                     }
                     listedDigests.clear();
                     for (const digest of digests.values()) listedDigests.add(digest);
-                    return {urls, digests, revoked, verify, listedDigests: new Set(digests.values())};
+                    return {urls, digests, revoked, releases: verifier, listedDigests: new Set(digests.values())};
                 })
                 .catch(() => {
                     pending = null;
@@ -106,15 +106,16 @@ export const createTrustedCatalog = ({
         },
         /**
          * @param {object} code Loader code whose bytes were already checked against its SHA-256.
-         * @returns {Promise<boolean>} True when the code is the catalog's listed code.
+         * @returns {Promise<boolean>} True when the code is the catalog's listed code, or with `releases`
+         *   set, any published release of a listed extension that has not been revoked.
          */
         async isTrustedCode (code: CatalogCode) {
-            const {urls, digests, listedDigests, revoked, verify} = await load();
+            const {urls, digests, listedDigests, revoked, releases: verifier} = await load();
             if (revoked.has(code.actualSHA256)) return false;
             if (releases && code.source?.type.startsWith('remote-')) {
                 const {type, url} = code.source;
-                if (!verify || !url || (type !== 'remote-cacheable' && type !== 'remote-non-cacheable')) return false;
-                return verify(url, {...reviews.get(code.source), ...code});
+                if (!verifier || !url || (type !== 'remote-cacheable' && type !== 'remote-non-cacheable')) return false;
+                return verifier.verify(url, {...reviews.get(code.source), ...code});
             }
             // Both remote forms name a URL; which of them decides only whether a copy may be kept
             // in the opener's browser, which has nothing to do with what this build stands behind.
@@ -122,7 +123,9 @@ export const createTrustedCatalog = ({
                 const listed = digests.get(code.source.url);
                 return !listed || listed === code.actualSHA256;
             }
-            return listedDigests.has(code.actualSHA256);
+            if (listedDigests.has(code.actualSHA256)) return true;
+            if (!verifier || !code.source?.type.startsWith('embedded')) return false;
+            return verifier.verifyEmbedded({...reviews.get(code.source), ...code});
         }
     });
 };
