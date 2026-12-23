@@ -159,7 +159,7 @@
     "playwright": "1.65.1",
     "scratch-vm": "github:kubohiroya/scratch-vm#e623546e0e173d70e0314d06d8a17bf84c72afeb",
     "typescript": "6.0.3",
-    "@kubohiroya/turbowarp-extension-security-dialog": "0.17.0",
+    "@kubohiroya/turbowarp-extension-security-dialog": "0.17.1",
     "jsdom": "26.1.0",
     "@types/jsdom": "21.1.7",
     "legacy-source-reader": "npm:@kubohiroya/turbowarp-extension-loader@0.17.0"
