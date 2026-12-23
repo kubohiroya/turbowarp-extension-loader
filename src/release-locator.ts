@@ -13,7 +13,7 @@ const hex = (base64: unknown) => {
 };
 
 /**
- * Find which published version of a package serves a file with this SHA-256.
+ * Find which published version of a package serves one of these files with this SHA-256.
  *
  * The answer is a hint, never a permission: the caller still fetches the address and compares the
  * bytes. Published versions never change, so each file list is read once. Newest versions are asked
@@ -34,7 +34,7 @@ export function releaseLocator(fetcher: FetchPort, timeoutMs: number) {
         }
         return list;
     };
-    const find = async (pkg: string, file: string, sha256: string) => {
+    const find = async (pkg: string, wanted: readonly string[], sha256: string) => {
         // One deadline for the whole search, so a slow host delays the question rather than hiding it.
         const signal = AbortSignal.timeout(timeoutMs);
         const {versions} = await read(METADATA + pkg, signal) as {versions?: {version?: unknown}[]};
@@ -48,23 +48,24 @@ export function releaseLocator(fetcher: FetchPort, timeoutMs: number) {
                 try {
                     const {files} = await read(`${METADATA}${pkg}@${version}?structure=flat`, signal) as
                         {files?: {name?: unknown; hash?: unknown}[]};
-                    return Array.isArray(files) && files.some(item => item?.name === `/${file}` && hex(item.hash) === sha256);
+                    return Array.isArray(files) ? wanted.find(file =>
+                        files.some(item => item?.name === `/${file}` && hex(item.hash) === sha256)) : undefined;
                 } catch {
-                    return false;
+                    return undefined;
                 }
             }));
-            const index = matches.indexOf(true);
-            if (index !== -1) return `https://cdn.jsdelivr.net/npm/${pkg}@${batch[index]}/${file}`;
+            const index = matches.findIndex(Boolean);
+            if (index !== -1) return `https://cdn.jsdelivr.net/npm/${pkg}@${batch[index]}/${matches[index]}`;
             if (signal.aborted) return undefined;
         }
         return undefined;
     };
     const found = new Map<string, Promise<string | undefined>>();
-    return (pkg: string, file: string, sha256: string): Promise<string | undefined> => {
-        const key = `${pkg}/${file}#${sha256}`;
+    return (pkg: string, files: readonly string[], sha256: string): Promise<string | undefined> => {
+        const key = `${pkg}#${sha256}#${files.join(',')}`;
         let answer = found.get(key);
         if (!answer) {
-            answer = find(pkg, file, sha256).catch(() => undefined);
+            answer = find(pkg, files, sha256).catch(() => undefined);
             found.set(key, answer);
             // Keep only a match: a new release or a recovered network can change a miss.
             void answer.then(url => url ?? found.delete(key));
