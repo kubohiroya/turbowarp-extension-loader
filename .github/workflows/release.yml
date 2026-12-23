@@ -8,17 +8,22 @@ name: Release
 #   Repository            turbowarp-extension-loader
 #   Workflow filename     release.yml   <- the filename alone
 #   Environment           (empty)
+#
+# It can also be started by hand from main (Actions -> Release -> Run workflow). That run makes the
+# same checks and publishes the same way; the tag is created with the GitHub Release, at the
+# commit it was started from.
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
   id-token: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -42,11 +47,24 @@ jobs:
       - run: npm test
       - name: Check the tag names the package version
         run: |
+          set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [ "$GITHUB_REF" != refs/heads/main ]; then
+              echo "::error::Start a manual release from main, not $GITHUB_REF."
+              exit 1
+            fi
+            # A tag that already exists must name this commit: a released version is never moved.
+            tagged="$(git ls-remote --tags origin "refs/tags/v$version" "refs/tags/v$version^{}" | tail -n 1 | cut -f1)"
+            if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "::error::v$version already names $tagged. Raise the version in package.json first."
+              exit 1
+            fi
+          elif [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not name package.json version $version."
             exit 1
           fi
+          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
       - name: Pack the npm archive
         id: pack
         run: |
@@ -63,13 +81,13 @@ jobs:
           NPM_ARCHIVE: ${{ steps.pack.outputs.file }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
+          tag="$RELEASE_TAG"
           name="$(node -p "require('./package.json').name")"
           version="$(node -p "require('./package.json').version")"
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             prerelease=()
             case "$version" in *-*) prerelease=(--prerelease) ;; esac
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$name $version" --generate-notes "${prerelease[@]}" ||
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$name $version" --generate-notes "${prerelease[@]}" ||
               gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null
           fi
           existing="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | "\(.name)\t\(.digest)"')"
