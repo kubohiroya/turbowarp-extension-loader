@@ -28,7 +28,7 @@ function fixture({revoked = [] as string[], unsandboxed = 'required', version = 
 test('a catalog update leaves an exact release verifiable in review, Loader and packaging', async () => {
     for (const version of ['1.3.0', '2.0.0']) {
         const {catalog, requests} = fixture({version});
-        assert.equal(await catalog.isTrustedURL(url), false);
+        assert.equal(await catalog.isTrustedURL(url), true);
         const review = {source: spec.source, actualSHA256: sha256};
         assert.equal(await catalog.isTrustedCode(review), false);
         catalog.bindReview(spec);
@@ -44,22 +44,20 @@ test('a catalog update leaves an exact release verifiable in review, Loader and 
 test('unapproved identities, execution, paths, aliases and origins never start a release fetch', async () => {
     const {catalog, requests} = fixture();
     for (const address of [base + 'latest/dist/variant.js', url.replace('1.2.3', '01.2.3'), url + '?v=1',
-        url + '#x', url.replace('1.2.3', '1.2.3-alpha'), url.replace('dist/', 'tmp/../dist/'),
-        url.replace('dist/', 'dist/%2e/'), url.replace('variant', 'other'), url.replace('kubohiroya', 'other'),
+        url + '#x', url.replace('1.2.3', '1.2.3-'), url.replace('dist/', 'tmp/../dist/'),
+        url.replace('dist/', 'dist/%2e/'), url.replace('kubohiroya', 'other'), url.replace('turbowarp-test', 'turbowarp-unlisted'),
         url.replace('cdn.jsdelivr.net', 'cdn.jsdelivr.net.example.org')]) {
         assert.equal(await catalog.isTrustedCode({...code, source: {...spec.source, url: address}}), false);
     }
     assert.equal(await catalog.isTrustedCode({...code, id: 'other'}), false);
     assert.equal(await catalog.isTrustedCode({...code, execution: 'bad'}), false);
     assert.deepEqual(requests, []);
-    // Only a declaration that the extension needs no such privilege makes one a question.
-    for (const unsandboxed of ['unknown', 'optional']) {
-        assert.equal(await fixture({unsandboxed}).catalog.isTrustedCode(code), true);
+    // How the project runs an official release makes no difference to whether it is official.
+    for (const unsandboxed of ['required', 'optional', 'unknown', 'not-needed']) {
+        for (const execution of ['sandboxed', 'unsandboxed']) {
+            assert.equal(await fixture({unsandboxed}).catalog.isTrustedCode({...code, execution}), true);
+        }
     }
-    const restricted = fixture({unsandboxed: 'not-needed'});
-    assert.equal(await restricted.catalog.isTrustedCode(code), false);
-    assert.deepEqual(restricted.requests, []);
-    assert.equal(await restricted.catalog.isTrustedCode({...code, execution: 'sandboxed'}), true);
 });
 
 test('deny revoked digests, cache substitutions, redirects and current release conflicts', async () => {
@@ -140,18 +138,15 @@ test('an earlier official release embedded in a project needs no approval', asyn
         assert.equal(await catalog.isTrustedCode({...embedded, source}), true);
         assert.equal(requests.filter(address => address === url).length, 1);
         assert.equal(new Set(requests).size, requests.length);
-        assert.equal(requests.some(address => address.includes('beta')), false);
     }
 });
 
 test('embedded code is not trusted on a file list, an ID or a path alone', async () => {
     // The list names a match, but the published bytes are different.
     assert.equal(await embeddedFixture({served: new TextEncoder().encode('other')}).catalog.isTrustedCode(embedded), false);
-    // The same bytes under a file the catalog does not list as this extension's entry point.
+    // A file the catalog does not list must state in its own leading comment that it is this extension.
     assert.equal(await embeddedFixture({files: {'1.2.3': '/dist/other.js'}}).catalog.isTrustedCode(embedded), false);
     assert.equal(await embeddedFixture({files: {}}).catalog.isTrustedCode(embedded), false);
-    assert.equal(await embeddedFixture({files: {'1.2.4-beta.1': '/dist/variant.js'}}).catalog.isTrustedCode(embedded), false);
-    assert.equal(await embeddedFixture({unsandboxed: 'not-needed'}).catalog.isTrustedCode(embedded), false);
     const other = embeddedFixture();
     assert.equal(await other.catalog.isTrustedCode({...embedded, id: 'other'}), false);
     const revoked = embeddedFixture({revoked: [sha256]});
@@ -174,4 +169,97 @@ test('the lookup stops at the first batch of versions that holds a match', async
     const {catalog, requests} = embeddedFixture({versions, files: {'1.2.38': '/dist/variant.js'}});
     assert.equal(await catalog.isTrustedCode(embedded), true);
     assert.equal(requests.filter(address => address.endsWith('?structure=flat')).length, 8);
+});
+
+const build = (id: string) => new TextEncoder().encode(`// Name: Example\n// ID: ${id}\n(function () {})();`);
+const digestOf = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
+/** A registry of published files, `{'package@version': {path: bytes}}`, and what the catalog says. */
+function registry({published, official, extensions = [] as {id: string; url: string; sha256: string; metadata: {package: string}}[], revoked = [] as string[]}:
+    {published: Record<string, Record<string, Uint8Array>>; official?: unknown; extensions?: {id: string; url: string; sha256: string; metadata: {package: string}}[]; revoked?: string[]}) {
+    const requests: string[] = [];
+    const answer = (address: string) => {
+        const list = /^https:\/\/data\.jsdelivr\.com\/v1\/packages\/npm\/(@[^@]+?)(?:@([^?]+)\?structure=flat)?$/u.exec(address);
+        if (list && !list[2]) return JSON.stringify({versions: Object.keys(published).filter(key => key.startsWith(list[1] + '@'))
+            .map(key => ({version: key.slice(list[1].length + 1)}))});
+        if (list) return JSON.stringify({files: Object.entries(published[`${list[1]}@${list[2]}`])
+            .map(([name, value]) => ({name: '/' + name, hash: listed(digestOf(value))}))});
+        const file = /^https:\/\/cdn\.jsdelivr\.net\/npm\/(@[^/]+\/[^/]+)\/(.+)$/u.exec(address);
+        return file && published[file[1]]?.[file[2]];
+    };
+    const catalog = createTrustedCatalog({
+        readCatalog: async () => ({revoked, ...(official === undefined ? {} : {official})}),
+        parseCatalog: () => extensions,
+        releases: {scope: '@kubohiroya', fetcher: {async fetch (address) {
+            requests.push(address);
+            const body = answer(address);
+            if (!body) throw new Error('404');
+            return {bytes: typeof body === 'string' ? new TextEncoder().encode(body) : body, finalURL: address, redirects: []};
+        }}}
+    });
+    return {catalog, requests};
+}
+const forms = (id: string, value: Uint8Array, address: string) => {
+    const actualSHA256 = digestOf(value);
+    return [{type: 'embedded-data'}, {type: 'embedded-file'}, {type: 'remote-cacheable', url: address},
+        {type: 'remote-non-cacheable', url: address}].map(source => ({id, execution: 'unsandboxed', actualSHA256, source}));
+};
+
+test('the family rule: an official release needs no approval in any form unless it was revoked', async () => {
+    const value = build('example');
+    const cases = {
+        'an earlier version at the listed path': ['1.0.0', 'dist/main.js'],
+        'an earlier version from a path since retired': ['0.9.0', 'dist/old/embedded-yaml.js'],
+        'a prerelease': ['2.0.0-beta.1', 'dist/main.js']
+    };
+    for (const [name, [version, file]] of Object.entries(cases)) {
+        const address = `${base}${version}/${file}`;
+        const extensions = [{id: 'example', url: base + '2.0.0/dist/main.js', sha256: latest, metadata: {package: pkg}}];
+        const published = {[`${pkg}@${version}`]: {[file]: value}};
+        for (const form of forms('example', value, address)) {
+            assert.equal(await registry({published, extensions}).catalog.isTrustedCode(form), true, `${name}: ${form.source.type}`);
+            const revoked = registry({published, extensions, revoked: [digestOf(value)]});
+            assert.equal(await revoked.catalog.isTrustedCode(form), false, `revoked ${name}: ${form.source.type}`);
+        }
+        // An ordinary custom extension is only an address.
+        assert.equal(await registry({published, extensions}).catalog.isTrustedURL(address), true, name);
+        assert.equal(await registry({published, extensions, revoked: [digestOf(value)]}).catalog.isTrustedURL(address), false, name);
+    }
+});
+
+test('an official extension left out of the installable list is still official', async () => {
+    const value = build('held');
+    const address = base + '1.0.0/dist/held.js';
+    const published = {[`${pkg}@1.0.0`]: {'dist/held.js': value}};
+    const official = [{id: 'held', package: pkg}];
+    for (const form of forms('held', value, address)) {
+        assert.equal(await registry({published, official}).catalog.isTrustedCode(form), true);
+        assert.equal(await registry({published}).catalog.isTrustedCode(form), false);
+    }
+    assert.equal(await registry({published, official}).catalog.isTrustedURL(address), true);
+});
+
+test('revoking the current version leaves the other versions official', async () => {
+    const value = build('example');
+    const extensions = [{id: 'example', url: base + '2.0.0/dist/main.js', sha256: latest, metadata: {package: pkg}}];
+    const {catalog} = registry({published: {[`${pkg}@1.0.0`]: {'dist/main.js': value}}, extensions, revoked: [latest]});
+    for (const form of forms('example', value, base + '1.0.0/dist/main.js')) assert.equal(await catalog.isTrustedCode(form), true);
+    assert.equal(await catalog.isTrustedURL(base + '2.0.0/dist/main.js'), false);
+});
+
+test('nothing but the catalog makes a package official', async () => {
+    const value = build('other');
+    const outside = '@someone/turbowarp-test';
+    const published = {[`${pkg}@1.0.0`]: {'dist/other.js': value, 'dist/plain.js': new TextEncoder().encode('helper()')}, [`${outside}@1.0.0`]: {'dist/other.js': value}};
+    // Another extension's ID, a package outside the scope, and a file that names no extension.
+    const wrong = registry({published, official: [{id: 'example', package: pkg}]});
+    for (const form of forms('example', value, base + '1.0.0/dist/other.js')) assert.equal(await wrong.catalog.isTrustedCode(form), false);
+    assert.equal(await wrong.catalog.isTrustedURL(base + '1.0.0/dist/plain.js'), false);
+    const scoped = registry({published, official: [{id: 'other', package: outside}]});
+    for (const form of forms('other', value, `https://cdn.jsdelivr.net/npm/${outside}@1.0.0/dist/other.js`)) {
+        assert.equal(await scoped.catalog.isTrustedCode(form), false);
+    }
+    assert.deepEqual(scoped.requests, []);
+    // A malformed list trusts nothing rather than part of itself.
+    const malformed = registry({published, official: [{id: 'other', package: pkg}, {id: 1}]});
+    assert.equal(await malformed.catalog.isTrustedURL(base + '1.0.0/dist/other.js'), false);
 });

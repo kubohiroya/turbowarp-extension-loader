@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import {releaseVerifier, type ReleasePolicy, type ReleaseCode} from './pinned-releases.js';
+import {releaseVerifier, type OfficialExtension, type ReleasePolicy, type ReleaseCode} from './pinned-releases.js';
 export interface CatalogEntry {
     id?: string;
     metadata?: {package?: string; unsandboxed?: string};
@@ -51,7 +51,12 @@ export const createTrustedCatalog = ({
                         typeof row !== 'string' || !/^[a-f0-9]{64}$/u.test(row)))) throw new Error('Invalid revocations');
                     const revoked = new Set<string>(rows as string[] | undefined);
                     const allowed = entries.filter(item => !item.sha256 || !revoked.has(item.sha256));
-                    const verifier = releases && releaseVerifier(allowed, releases, timeoutMs);
+                    // Official extensions the catalog does not offer for installation right now, such as one
+                    // waiting for a dependency's release. Projects that already use them are unaffected.
+                    const named = releases ? (data as {official?: unknown}).official ?? [] : [];
+                    if (!Array.isArray(named) || named.some(row => typeof row?.id !== 'string' || !/^[a-zA-Z0-9]+$/u.test(row.id) ||
+                        typeof row.package !== 'string')) throw new Error('Invalid official extensions');
+                    const verifier = releases && releaseVerifier(entries, releases, timeoutMs, named as OfficialExtension[]);
                     for (const item of allowed) {
                         urls.add(item.url);
                         if (item.sha256) digests.set(item.url, item.sha256);
@@ -96,10 +101,14 @@ export const createTrustedCatalog = ({
         },
         /**
          * @param {string} url Extension URL from a project.
-         * @returns {Promise<boolean>} True for a URL listed in the catalog.
+         * @returns {Promise<boolean>} True for a URL listed in the catalog, or with `releases` set, the
+         *   exact address of any official release that has not been revoked.
          */
         async isTrustedURL (url: string) {
-            return (await load()).urls.has(url);
+            const {urls, revoked, releases: verifier} = await load();
+            if (urls.has(url)) return true;
+            const build = await verifier?.published(url);
+            return build !== undefined && !revoked.has(build.sha256);
         },
         async isTrustedURLDigest (url: string, digest: string) {
             return (await load()).digests.get(url) === digest;
