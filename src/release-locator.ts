@@ -2,7 +2,8 @@
 import type {FetchPort} from './index.js';
 
 const METADATA = 'https://data.jsdelivr.com/v1/packages/npm/';
-const stable = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
+const exact = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
+const script = /^\/(?:[\w.-]+\/)*[\w.-]+\.js$/u;
 const MAX_VERSIONS = 256;
 const BATCH = 8;
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
@@ -13,7 +14,7 @@ const hex = (base64: unknown) => {
 };
 
 /**
- * Find which published version of a package serves one of these files with this SHA-256.
+ * Find a script with this SHA-256 in the published versions of a package.
  *
  * The answer is a hint, never a permission: the caller still fetches the address and compares the
  * bytes. Published versions never change, so each file list is read once. Newest versions are asked
@@ -34,13 +35,13 @@ export function releaseLocator(fetcher: FetchPort, timeoutMs: number) {
         }
         return list;
     };
-    const find = async (pkg: string, wanted: readonly string[], sha256: string) => {
+    const find = async (pkg: string, sha256: string) => {
         // One deadline for the whole search, so a slow host delays the question rather than hiding it.
         const signal = AbortSignal.timeout(timeoutMs);
         const {versions} = await read(METADATA + pkg, signal) as {versions?: {version?: unknown}[]};
         if (!Array.isArray(versions)) return undefined;
         const published = versions.map(item => item?.version)
-            .filter((version): version is string => typeof version === 'string' && stable.test(version)).slice(0, MAX_VERSIONS);
+            .filter((version): version is string => typeof version === 'string' && exact.test(version)).slice(0, MAX_VERSIONS);
         for (let start = 0; start < published.length; start += BATCH) {
             const batch = published.slice(start, start + BATCH);
             const matches = await Promise.all(batch.map(async version => {
@@ -48,24 +49,25 @@ export function releaseLocator(fetcher: FetchPort, timeoutMs: number) {
                 try {
                     const {files} = await read(`${METADATA}${pkg}@${version}?structure=flat`, signal) as
                         {files?: {name?: unknown; hash?: unknown}[]};
-                    return Array.isArray(files) ? wanted.find(file =>
-                        files.some(item => item?.name === `/${file}` && hex(item.hash) === sha256)) : undefined;
+                    const file = Array.isArray(files) ? files.find(item => typeof item?.name === 'string' &&
+                        script.test(item.name) && hex(item.hash) === sha256) : undefined;
+                    return file?.name as string | undefined;
                 } catch {
                     return undefined;
                 }
             }));
             const index = matches.findIndex(Boolean);
-            if (index !== -1) return `https://cdn.jsdelivr.net/npm/${pkg}@${batch[index]}/${matches[index]}`;
+            if (index !== -1) return `https://cdn.jsdelivr.net/npm/${pkg}@${batch[index]}${matches[index]}`;
             if (signal.aborted) return undefined;
         }
         return undefined;
     };
     const found = new Map<string, Promise<string | undefined>>();
-    return (pkg: string, files: readonly string[], sha256: string): Promise<string | undefined> => {
-        const key = `${pkg}#${sha256}#${files.join(',')}`;
+    return (pkg: string, sha256: string): Promise<string | undefined> => {
+        const key = `${pkg}#${sha256}`;
         let answer = found.get(key);
         if (!answer) {
-            answer = find(pkg, files, sha256).catch(() => undefined);
+            answer = find(pkg, sha256).catch(() => undefined);
             found.set(key, answer);
             // Keep only a match: a new release or a recovered network can change a miss.
             void answer.then(url => url ?? found.delete(key));
