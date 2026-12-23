@@ -263,3 +263,19 @@ test('nothing but the catalog makes a package official', async () => {
     const malformed = registry({published, official: [{id: 'other', package: pkg}, {id: 1}]});
     assert.equal(await malformed.catalog.isTrustedURL(base + '1.0.0/dist/other.js'), false);
 });
+
+test('a withdrawn official address is told apart from an unofficial one', async () => {
+    const withdrawn = fixture({revoked: [sha256]});
+    assert.equal(await withdrawn.catalog.isTrustedURL(url), false);
+    assert.equal(await withdrawn.catalog.isRevokedURL(url), true);
+    const requests = withdrawn.requests.length;
+    for (const address of ['https://example.test/variant.js', 'data:text/javascript,1', base + 'latest/dist/variant.js']) {
+        assert.equal(await withdrawn.catalog.isRevokedURL(address), false, address);
+    }
+    assert.equal(withdrawn.requests.length, requests, 'an unofficial address is never fetched');
+    const other = fixture({revoked: [latest]});
+    assert.equal(await other.catalog.isRevokedURL(url), false);
+    const none = fixture();
+    assert.equal(await none.catalog.isRevokedURL(url), false);
+    assert.deepEqual(none.requests, [], 'an empty withdrawal list needs no request');
+});
