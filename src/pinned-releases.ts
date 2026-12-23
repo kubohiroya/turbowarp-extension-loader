@@ -79,10 +79,15 @@ export function releaseVerifier(entries: readonly CatalogEntry[], policy: Releas
      */
     const verifyEmbedded = async (code: ReleaseCode) => {
         if (!wellFormed(code)) return false;
+        // One ID can have several builds. Ask for all of them at once, so each version is read once.
+        const files = new Map<string, string[]>();
         for (const [key, entry] of routes) {
             if (entry.id !== code.id || !allows(entry, code)) continue;
             const pkg = entry.metadata!.package!;
-            const url = await locate(pkg, key.slice(pkg.length + 1), code.actualSHA256);
+            files.set(pkg, [...(files.get(pkg) ?? []), key.slice(pkg.length + 1)]);
+        }
+        for (const [pkg, wanted] of files) {
+            const url = await locate(pkg, wanted, code.actualSHA256);
             if (url && await verify(url, code)) return true;
         }
         return false;

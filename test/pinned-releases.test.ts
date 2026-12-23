@@ -168,3 +168,10 @@ test('an unreadable release list asks, and is read again next time', async () =>
     // One version's missing list does not hide a match in another.
     assert.equal(await embeddedFixture({fail: address => address.includes('@1.3.0?')}).catalog.isTrustedCode(embedded), true);
 });
+
+test('the lookup stops at the first batch of versions that holds a match', async () => {
+    const versions = Array.from({length: 40}, (_, index) => `1.2.${39 - index}`);
+    const {catalog, requests} = embeddedFixture({versions, files: {'1.2.38': '/dist/variant.js'}});
+    assert.equal(await catalog.isTrustedCode(embedded), true);
+    assert.equal(requests.filter(address => address.endsWith('?structure=flat')).length, 8);
+});
