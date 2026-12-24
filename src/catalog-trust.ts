@@ -92,6 +92,20 @@ export const createTrustedCatalog = ({
             return (await load()).revoked.has(sha256);
         },
         /**
+         * Whether an ordinary custom extension's address serves a build the catalog withdrew.
+         * `isTrustedURL` answers false for both a withdrawn build and an unofficial one; a review
+         * has to refuse the first and ask about the second.
+         * @param {string} url Extension URL from a project.
+         * @returns {Promise<boolean>} True only for an exact official release whose bytes are revoked.
+         */
+        async isRevokedURL (url: string) {
+            const {revoked, releases: verifier} = await load();
+            // Nothing withdrawn means nothing to compare, so no request is made.
+            if (!revoked.size) return false;
+            const build = await verifier?.published(url);
+            return build !== undefined && revoked.has(build.sha256);
+        },
+        /**
          * Wait for the catalog's read, starting it if no trust check has yet, so `listedDigests`
          * is filled. A read that fails settles too, and the next check reads again.
          * @returns {Promise<void>} Settles once the read has.
