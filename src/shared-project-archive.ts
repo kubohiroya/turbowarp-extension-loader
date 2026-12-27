@@ -62,3 +62,22 @@ export function readPreparedVMProject(input: unknown) {
     const project = archive.parserText === undefined ? structuredClone(archive.project) : undefined;
     return {project, text: archive.parserText, zip: archive.openZip()};
 }
+
+type ParserCallback = (error: unknown, result?: [project: unknown, zip: unknown]) => void;
+type ProjectParser = (input: unknown, isSprite: boolean, callback: ParserCallback) => void;
+type ProjectValidator = (isSprite: boolean, project: unknown, callback: (error: unknown, project?: unknown) => void) => void;
+
+/**
+ * A project parser for the VM that reuses the read the Loader verified instead of unpacking the archive again.
+ * Everything else, sprites included, goes to the VM's own parser.
+ * @param parse The VM's parser, which unpacks, parses and validates.
+ * @param validate The validation step of that parser, for a project that is already parsed.
+ */
+export const createSharedProjectParser = (parse: ProjectParser, validate: ProjectValidator): ProjectParser =>
+    (input, isSprite, callback) => {
+        const shared = isSprite ? undefined : readPreparedVMProject(input);
+        if (!shared) return parse(input, isSprite, callback);
+        const done = (error: unknown, project?: unknown) => error ? callback(error) : callback(null, [project, shared.zip]);
+        if (shared.text === undefined) validate(false, shared.project, done);
+        else parse(shared.text, false, (error, result) => done(error, result?.[0]));
+    };
