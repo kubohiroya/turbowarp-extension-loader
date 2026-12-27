@@ -13,6 +13,7 @@
  */
 
 import {isAuthorizedCode, type AuthorizedCode} from '../index.js';
+import {installHostServices} from './host-services.js';
 import type {ScratchVM, VMModules} from './vm.js';
 
 // The VM modules this port needs, supplied by whoever bundles the VM. They are not imported here
@@ -55,6 +56,7 @@ const cleanupResult = (task: Task): Promise<{cause: unknown} | null> => Promise.
     .then(() => null, cause => ({cause}));
 
 function extensionServicePort(vm: ScratchVM, dispatch: VMModules['dispatch']) {
+    installHostServices(vm);
     if (typeof vm.extensionManager.getExtensionServicePort === 'function') {
         const port = vm.extensionManager.getExtensionServicePort();
         if (port?.version !== 1 || ['set', 'get', 'remove'].some(name => typeof port[name] !== 'function')) {

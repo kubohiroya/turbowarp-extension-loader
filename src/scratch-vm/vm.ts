@@ -18,3 +18,7 @@ export interface VMModules {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     dispatch: {services: Record<string, any>; setServiceSync(name: string, provider: unknown): void};
 }
+
+/** What a VM's getHostParts() returns: the modules that VM itself uses. */
+export type HostParts = Record<'dispatch' | 'Thread' | 'Sequencer' | 'Timer' | 'execute' | 'compilerExecute' |
+    'compatBlockUtility', ScratchVM> & {createIframeWorker(): ScratchVM};

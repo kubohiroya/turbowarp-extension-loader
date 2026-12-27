@@ -6,6 +6,7 @@
  * this entry and its bundle carries neither. An editor imports `./scratch-vm`, which has all of it.
  */
 export {createVMExtensionRegistrar} from './registrar.js';
+export {installHostServices} from './host-services.js';
 export {installExtensionLoader, editProjectURI} from './project-loader.js';
 export type {ProjectExtensionLoader, ProjectLoaderHost, ProjectURIEdit} from './project-loader.js';
 export {projectSerializationOptions, withProjectSerialization} from './serialization-context.js';

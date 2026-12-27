@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createExtensionLoader} from '@kubohiroya/turbowarp-extension-loader';
-import {createVMExtensionRegistrar} from '@kubohiroya/turbowarp-extension-loader/scratch-vm';
+import {createVMExtensionRegistrar, installHostServices} from '@kubohiroya/turbowarp-extension-loader/scratch-vm';
 
 import {vmRequire, vmModules} from './vm.ts';
 
@@ -259,8 +259,9 @@ test('unload failure removes VM registration and poisons the host for explicit r
     } finally { clean(vm); }
 });
 
-test('the VM-owned service port refuses foreign services and detects provider replacement', () => {
+test('the service port installed on a VM refuses foreign services and detects provider replacement', () => {
     const vm = new VM();
+    installHostServices(vm);
     const port = vm.extensionManager.getExtensionServicePort();
     const provider = {};
     const name = 'unsandboxed.999.portfixture';
@@ -284,7 +285,7 @@ test('the VM-owned service port refuses foreign services and detects provider re
 test('an unpatched separately bundled VM fails closed instead of using foreign dispatch', () => {
     const vm = new VM();
     const original = dispatch.services.runtime;
-    vm.extensionManager.getExtensionServicePort = undefined;
+    vm.getHostParts = undefined;
     try {
         dispatch.services.runtime = {};
         assert.throws(() => createVMExtensionRegistrar(vm, {vmModules}), {code: 'UNSUPPORTED_HOST'});

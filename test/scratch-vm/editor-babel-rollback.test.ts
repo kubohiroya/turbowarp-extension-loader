@@ -10,6 +10,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {createExtensionLoader as nativeLoader} from '@kubohiroya/turbowarp-extension-loader';
 
+import {installHostServices} from '@kubohiroya/turbowarp-extension-loader/scratch-vm';
 import {vmRequire, vmModules} from './vm.ts';
 
 const require = vmRequire;
@@ -119,6 +120,7 @@ for (const execution of ['unsandboxed', 'sandboxed']) {
         const vm = new VM();
         let sandboxDisposals = 0;
         if (execution === 'sandboxed') {
+            installHostServices(vm);
             const port = vm.extensionManager.getExtensionServicePort();
             vm.extensionManager.getExtensionServicePort = () => ({...port, async loadSandboxed() {
                 return {id: 'sample', service: 'extension.123.0', workerId: 123,
