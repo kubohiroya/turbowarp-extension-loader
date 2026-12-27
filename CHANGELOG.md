@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.10
+
+- `createTrustedCatalog` は、カタログの取得に失敗したとき、400 ms 待って1回だけ取り直す。これまでは通信が一度途切れただけでカタログを空とみなし、公式の拡張にも確認画面を出していた。取り直しは既存の制限時間（既定15秒）に含まれる。取り直しにも失敗した場合と、カタログの内容が不正な場合は、従来どおり何も信頼せず、次の判定で読み直す。
+- 切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.9` に固定する。
+
 ## 0.19.9
 
 - `./scratch-vm/runtime` に `installHostServices(vm)` を追加する。VM の `getHostParts()` が返す部品から、拡張のサービス（`extensionManager.getExtensionServicePort`）とスレッドの実行（`runtime.getThreadExecutionPort`）を組み立てて VM に取り付ける。これまで scratch-vm のフォークにあった実装で、呼び出し側の API は変わらない。サービスを自分で持つ VM と、`getHostParts()` のない VM には何もしない。
