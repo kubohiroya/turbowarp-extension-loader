@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.8
+
+- `./shared-project-archive` に `createSharedProjectParser(parse, validate)` を追加する。検証済みの読み込みを使い回す解析関数を作り、VM が作品をもう一度展開・解析しないようにする。スプライトと、共有した読み込みがない入力は、渡された VM の解析関数がそのまま扱う。TurboWarp Plus Editor がビルド時の書き換えで行っていた処理の置き換え。既存の公開 API は変わらない。
+- 切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.7` に固定する。
+
 ## 0.19.7
 
 - `createTrustedCatalog` に `isRevokedURL(url)` を追加する。通常のカスタム拡張の URL が、取り下げられた公式の版を指すかを答える。`isTrustedURL` は「取り下げ」と「公式ではない」をどちらも `false` で返すため、確認画面が両者を区別できなかった。取り下げが 0 件なら通信しない。既存の判定は変わらない。
