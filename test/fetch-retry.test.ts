@@ -114,16 +114,24 @@ test('cancelling during a backoff wait interrupts it instead of waiting it out',
     assert.equal(second.attempts, 1);
 });
 
-test('the retry budget caps the total wait well below the load deadline', async () => {
+test('the retry budget caps the total wait well below the load deadline', async t => {
+    // A real clock may read 99 ms after two 50 ms timers, and a busy machine may read far more.
+    t.mock.timers.enable({apis: ['setTimeout', 'Date']});
     const port = flaky(Infinity);
     const controller = new AbortController();
-    const started = Date.now();
+    const waits: number[] = [];
     // Five retries are allowed, but the budget covers the waiting, so it is spent first.
-    await assert.rejects(withFetchRetry(port, {retries: 5, baseDelayMs: 50, maxDelayMs: 50, budgetMs: 120})
+    const rejected = assert.rejects(withFetchRetry(port, {retries: 5, baseDelayMs: 50, maxDelayMs: 50, budgetMs: 120,
+        onRetry: ({delayMs}) => waits.push(delayMs)})
         .fetch(url, reading(controller.signal)), (error: unknown) => error instanceof TypeError);
-    const elapsed = Date.now() - started;
+    for (let wait = 0; wait < 5; wait++) {
+        await new Promise(resolve => setImmediate(resolve));
+        t.mock.timers.tick(50);
+    }
+    await rejected;
     assert.equal(port.attempts, 3);
-    assert.ok(elapsed >= 100 && elapsed < 1_000, `two 50 ms waits and no third: ${elapsed}ms`);
+    assert.deepEqual(waits, [50, 50]);
+    t.mock.timers.reset();
     // The default budget is a fraction of the 30 second fetch and authorization deadline.
     assert.ok(DEFAULT_FETCH_RETRY.budgetMs * DEFAULT_FETCH_RETRY.retries < 30_000);
     assert.throws(() => withFetchRetry(port, {retries: -1}), codeIs('INVALID_OPTIONS'));

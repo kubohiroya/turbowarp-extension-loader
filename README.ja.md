@@ -435,7 +435,7 @@ Editor 独自実装の移管元とライセンス確認は [EDITOR-MIGRATION.md]
 
 `./scratch-vm/catalog-load` の default export は、確認済みで依存が先に並んだカタログの項目を、信頼を保存せずに VM 経由で読み込みます：`(vm, entries, choices, {beginReview, canLoad})` は、利用可能になった ID を返します。`choices` は項目の URL から `deny`・`sandboxed`・`unsandboxed` への対応で、欠けていればエラーです。拒否された、または許可されなかった拡張機能に依存するものは読み込まれません。
 
-`./catalog-trust` の `createTrustedCatalog({readCatalog, parseCatalog, timeoutMs})` はカタログをキャッシュし（読み込みの既定のタイムアウトは 15 秒）、`isTrustedURL(url)`・`isTrustedURLDigest(url, digest)`・`isTrustedCode(code)`（カタログに載った URL と、載っていればその SHA-256）に答えます。`ready()` は最初の読み込みを待ち、`listedDigests` はカタログが載せるダイジェストの生きた集合で、IndexedDB キャッシュの `sharedDigests` に渡せます。読み込みに失敗した間は何も信頼せず、次の確認でもう一度読みます。`listTrustedDigests(catalog, manifest)` は、Manifest の拡張機能のうちカタログに載るもののダイジェストを返します。
+`./catalog-trust` の `createTrustedCatalog({readCatalog, parseCatalog, timeoutMs})` はカタログをキャッシュし（読み込みの既定のタイムアウトは 15 秒）、`isTrustedURL(url)`・`isTrustedURLDigest(url, digest)`・`isTrustedCode(code)`（カタログに載った URL と、載っていればその SHA-256）に答えます。`ready()` は最初の読み込みを待ち、`listedDigests` はカタログが載せるダイジェストの生きた集合で、IndexedDB キャッシュの `sharedDigests` に渡せます。読み込みに失敗すると、同じタイムアウトの範囲で、400 ms 後に1回だけ読み直します。それも失敗すると何も信頼せず、次の確認でもう一度読みます。`listTrustedDigests(catalog, manifest)` は、Manifest の拡張機能のうちカタログに載るもののダイジェストを返します。
 
 ホストが `releases: {scope: '@kubohiroya'}` を渡すと、TurboWarp Plus 共通の規則で判定します。**公式の拡張で、その版が取り下げられていなければ、確認画面は出しません。**
 

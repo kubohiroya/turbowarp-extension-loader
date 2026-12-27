@@ -35,19 +35,57 @@ test('embedded code is trusted only by a listed SHA-256', async () => {
         code({type: 'embedded-file', path: 'extensions/listed.js'}, digest)), false);
 });
 
-test('an unreadable or invalid catalog trusts nothing and is read again on the next check', async () => {
+test('one failed read is repeated before the check is answered', async () => {
     let reads = 0;
     const trusted = createPlusTrustedCatalog({readCatalog: async () => {
         reads++;
-        if (reads === 1) throw new Error('offline');
-        if (reads === 2) return {schemaVersion: 2, extensions: []};
+        if (reads === 1) throw new Error('connection reset');
+        return catalog();
+    }});
+    // Checks that arrive together share the reads.
+    assert.deepEqual(await Promise.all([trusted.isTrustedURL(listed), trusted.isTrustedURL(listed)]), [true, true]);
+    assert.equal(reads, 2);
+});
+
+test('a catalog that stays unreadable trusts nothing and is read again on the next check', async () => {
+    let reads = 0;
+    const trusted = createPlusTrustedCatalog({readCatalog: async () => {
+        reads++;
+        if (reads <= 2) throw new Error('offline');
         return catalog();
     }});
     assert.equal(await trusted.isTrustedURL(listed), false);
-    assert.equal(await trusted.isTrustedURL(listed), false);
+    assert.equal(reads, 2);
     assert.equal(await trusted.isTrustedURL(listed), true);
     assert.equal(await trusted.isTrustedURL(listed), true);
     assert.equal(reads, 3);
+});
+
+test('an invalid catalog trusts nothing and is not read again until the next check', async () => {
+    let reads = 0;
+    const trusted = createPlusTrustedCatalog({readCatalog: async () => {
+        reads++;
+        return reads === 1 ? {schemaVersion: 2, extensions: []} : catalog();
+    }});
+    assert.equal(await trusted.isTrustedURL(listed), false);
+    assert.equal(reads, 1);
+    assert.equal(await trusted.isTrustedURL(listed), true);
+});
+
+test('the deadline covers the first read and the pause before the second', async () => {
+    let reads = 0;
+    const slow = createPlusTrustedCatalog({timeoutMs: 20, readCatalog: signal => {
+        reads++;
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    }});
+    assert.equal(await slow.isTrustedURL(listed), false);
+    assert.equal(reads, 1);
+    const failing = createPlusTrustedCatalog({timeoutMs: 20, readCatalog: async () => {
+        reads++;
+        throw new Error('offline');
+    }});
+    assert.equal(await failing.isTrustedURL(listed), false);
+    assert.equal(reads, 2);
 });
 
 test('packaging embeds the digests of the project extensions that the catalog lists', async () => {

@@ -25,6 +25,33 @@ const empty: CatalogSnapshot = Object.freeze({
     revoked: new Set<string>(), urls: new Set<string>(), digests: new Map<string, string>(), listedDigests: new Set<string>()
 });
 
+/** The pause before the catalog's one repeated read: the first pause extension downloads use too. */
+const RETRY_DELAY_MS = 400;
+
+/**
+ * Read once more after a failed read. One dropped request would otherwise ask about official
+ * extensions as if they were unknown. Both reads and the pause share the caller's deadline.
+ */
+const readTwice = async (readCatalog: CatalogTrustOptions['readCatalog'], signal: AbortSignal) => {
+    try {
+        return await readCatalog(signal);
+    } catch (error) {
+        if (signal.aborted) throw error;
+        await new Promise<void>((resolve, reject) => {
+            const stop = () => {
+                clearTimeout(timer);
+                reject(error);
+            };
+            const timer = setTimeout(() => {
+                signal.removeEventListener('abort', stop);
+                resolve();
+            }, RETRY_DELAY_MS);
+            signal.addEventListener('abort', stop, {once: true});
+        });
+        return readCatalog(signal);
+    }
+};
+
 export const createTrustedCatalog = ({
     readCatalog,
     parseCatalog,
@@ -41,7 +68,7 @@ export const createTrustedCatalog = ({
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), timeoutMs);
             pending = Promise.resolve()
-                .then(() => readCatalog(controller.signal))
+                .then(() => readTwice(readCatalog, controller.signal))
                 .then(data => {
                     const urls = new Set<string>();
                     const digests = new Map<string, string>();
