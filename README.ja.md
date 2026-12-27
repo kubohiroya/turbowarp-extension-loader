@@ -69,7 +69,7 @@ await loader.unload();
 
 登録ポートは `begin({signal})` → `register(authorizedCode,{signal})` → `commit({signal})` を実装し、どの登録が失敗しても `rollback()` で登録状態を復旧できる必要があります。`register()` は実際の `getInfo().id` と対応する登録結果 `{id}` を返します。ホストは既存 VM 内の ID 競合も拒否してください。`unload(ids)` は依存の逆順で呼ばれます。契約は TypeScript の型（`dist/*.d.ts` として公開）に記載しています。
 
-scratch-vm 用のアダプターは `./scratch-vm` にあります（後述）。そこの registrar は、VMへ追加する `getExtensionServicePort()` と組み合わせ、同一VMの登録テーブル・dispatchサービスの所有権を追跡してrollback/unloadします。Editorと別バンドルのPackagerもVM内の同じサービスを利用します。標準VMを使用する同一バンドルではdispatch同一性を確認し、未対応の別バンドルでは拒否します。Loaderコア自身はVM private APIへ依存しません。
+scratch-vm 用のアダプターは `./scratch-vm` にあります（後述）。そこの registrar は、`installHostServices(vm)` がVMの `getHostParts()` から組み立てる `getExtensionServicePort()` と組み合わせ、同一VMの登録テーブル・dispatchサービスの所有権を追跡してrollback/unloadします。Editorと別バンドルのPackagerもVM内の同じサービスを利用します。標準VMを使用する同一バンドルではdispatch同一性を確認し、未対応の別バンドルでは拒否します。Loaderコア自身はVM private APIへ依存しません。
 
 ## セキュリティ境界と制約
 
@@ -358,7 +358,7 @@ io.restoreJSON(json, saved);
   - `createExtensionAuthoringController(vm, {zip, ports, ...})` は、作品の拡張機能の追加・設定・削除を VM と直列に行い、変更が失敗したときは元の作品に戻します。`setExtensionAuthoringHost` と `getExtensionAuthoringHost` で、これを使う画面に渡します。
   - `controller.holdExtensionUpdates()` はテスト等の読取り開始前に取得し、結果の確定後に `release()` します。最後の保留が解放されるまで開発buildの適用を順番待ちにし、作品切替・破棄時は `signal` で読取りの中止を知らせ、待機中の更新を拒否します。手動の追加・設定は保留中 `PROJECT_BUSY` になります。[契約・結線順・受け入れ基準](docs/test-run-update-hold.ja.md)を参照してください。製品側のテスト実行への接続は別工程です。
   - `createProjectAddresser(origin)` は、HTTPS の origin のもとで新しい作品の既定のアドレスを作ります。`withProjectSerialization` は、直列化をプレビューとして印付けます。プレビューにはアドレスを付けません。
-  - `./scratch-vm/runtime` は、作品を再生するだけの host に要るもの（registrar・`installExtensionLoader`・`editProjectURI`・直列化の印）だけを出します。配布用の単一 HTML は、これを使うことで authoring とアドレス付けを含みません。
+  - `./scratch-vm/runtime` は、作品を再生するだけの host に要るもの（registrar・`installHostServices`・`installExtensionLoader`・`editProjectURI`・直列化の印）だけを出します。配布用の単一 HTML は、これを使うことで authoring とアドレス付けを含みません。
 
 実GUI、実Packager 3.14.0の生成HTML、Desktop 1.17.0の互換性はEditor側のE2Eが担当します。標準Desktopや標準WebへLoaderを無断インストールしません。標準Desktopの保存は独自Manifest/ZIPエントリを破棄することを実測しているため、保持対応エディターで保存してください。
 

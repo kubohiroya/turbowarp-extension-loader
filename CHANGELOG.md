@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.9
+
+- `./scratch-vm/runtime` に `installHostServices(vm)` を追加する。VM の `getHostParts()` が返す部品から、拡張のサービス（`extensionManager.getExtensionServicePort`）とスレッドの実行（`runtime.getThreadExecutionPort`）を組み立てて VM に取り付ける。これまで scratch-vm のフォークにあった実装で、呼び出し側の API は変わらない。サービスを自分で持つ VM と、`getHostParts()` のない VM には何もしない。
+- 切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.8` に固定する。
+
 ## 0.19.8
 
 - `./shared-project-archive` に `createSharedProjectParser(parse, validate)` を追加する。検証済みの読み込みを使い回す解析関数を作り、VM が作品をもう一度展開・解析しないようにする。スプライトと、共有した読み込みがない入力は、渡された VM の解析関数がそのまま扱う。TurboWarp Plus Editor がビルド時の書き換えで行っていた処理の置き換え。既存の公開 API は変わらない。

@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-extension-loader",
-  "version": "0.19.8",
+  "version": "0.19.9",
   "description": "Host-independent verified TurboWarp Plus extension loading core",
   "keywords": [
     "turbowarp",
@@ -157,7 +157,7 @@
     "@types/node": "26.6.11",
     "fake-indexeddb": "6.2.8",
     "playwright": "1.65.1",
-    "scratch-vm": "github:kubohiroya/scratch-vm#e623546e0e173d70e0314d06d8a17bf84c72afeb",
+    "scratch-vm": "github:kubohiroya/scratch-vm#5b2d7dbf247099112384a103f2d49415094fa81d",
     "typescript": "6.0.3",
     "@kubohiroya/turbowarp-extension-security-dialog": "0.17.1",
     "jsdom": "26.1.0",
