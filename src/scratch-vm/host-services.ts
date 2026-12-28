@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import {guardIframeMessages} from './iframe-worker.js';
 import {prepareLegacyReplacement} from './legacy-replacement.js';
 import {loadSandboxedExtension, type SandboxErrorListener, type SandboxRequest} from './sandboxed-extension.js';
 import {createThreadExecutionPort} from './thread-execution.js';
@@ -58,6 +59,7 @@ export const installHostServices = (vm: ScratchVM) => {
     const {extensionManager: manager, runtime} = vm;
     const parts: HostParts | undefined = vm.getHostParts?.();
     if (!parts) return;
+    guardIframeMessages();
     if (typeof manager.getExtensionServicePort !== 'function') {
         const port = createExtensionServicePort(manager, parts);
         manager.getExtensionServicePort = () => port;

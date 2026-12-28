@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import {terminateWorker} from './iframe-worker.js';
 import {withErrorReporter} from './sandbox-error-reporter.js';
 import type {ScratchVM} from './vm.js';
 
@@ -95,7 +96,7 @@ export const loadSandboxedExtension = (manager: ScratchVM, dispatch: ScratchVM,
         }
         responses.clear();
         if (manager.workerURLs[workerId] === url) delete manager.workerURLs[workerId];
-        worker.terminate();
+        terminateWorker(worker);
         if (errors.length) throw new AggregateError(errors, 'Sandbox service cleanup failed');
     };
     const fail = (cause: unknown) => {
