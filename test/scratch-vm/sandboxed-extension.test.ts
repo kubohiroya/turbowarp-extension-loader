@@ -28,7 +28,8 @@ const setup = ({metadataId = 'sample', silent = false, duplicate = false} = {}) 
             if (silent) return;
             if (message.service) {
                 const result = message.method === 'getInfo' ? {id: metadataId, blocks: []} : 42;
-                const response = this.response || {result};
+                const {stack, ...response} = this.response || {result};
+                if (stack) queueMicrotask(() => this.onmessage({data: {failedCallStack: stack}}));
                 queueMicrotask(() => this.onmessage({data: {responseId: message.responseId, ...response}}));
                 if (message.method === 'handshake') this.run().catch(() => {});
             } else {
@@ -124,7 +125,8 @@ test('owned sandbox diagnostics preserve the rejection and pass only the positio
     manager._loadedExtensions.set(owned.id, owned.service);
     const worker = workers[0];
     worker.response = {error: 'extension error', stack: stack('4:5')};
-    worker.onmessage({data: {responseId: 9000, ...worker.response}});
+    worker.onmessage({data: {failedCallStack: stack('9:9')}});
+    worker.onmessage({data: {responseId: 9000, error: 'forged'}});
     assert.deepEqual(diagnostics, []);
     await assert.rejects(dispatch.call(owned.service, 'value'), error => error === 'extension error');
     assert.deepEqual(diagnostics, [{id: 'sample', code: 'verified code', line: 4, column: 5}]);

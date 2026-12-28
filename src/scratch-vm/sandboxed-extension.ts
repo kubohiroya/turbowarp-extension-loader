@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import {withErrorReporter} from './sandbox-error-reporter.js';
 import type {ScratchVM} from './vm.js';
 
 export interface SandboxErrorPosition {id: string; code: string; line: number; column: number}
@@ -40,9 +41,13 @@ export const loadSandboxedExtension = (manager: ScratchVM, dispatch: ScratchVM,
     if (signal && signal.aborted) return Promise.reject(failure('CANCELLED', 'Sandbox registration cancelled'));
     const worker = createWorker();
     const workerId = manager.nextExtensionWorker++;
-    const url = `data:application/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+    const scriptURL = (script: string) => `data:application/javascript;charset=utf-8,${encodeURIComponent(script)}`;
+    const url = scriptURL(code);
     const diagnosticSource = listeners.size ? `tw-plus-extension-development-${workerId}.js` : null;
-    const runtimeURL = diagnosticSource ? `${url}${encodeURIComponent(`\n//# sourceURL=${diagnosticSource}\n`)}` : url;
+    const runtimeURL = diagnosticSource ? scriptURL(withErrorReporter(code, diagnosticSource)) : url;
+    const pendingCalls = () => [...responses.values()].filter(Boolean).length;
+    // Stacks whose errors have not arrived yet, in the order the calls failed.
+    const stacks: unknown[] = [];
     manager.workerURLs[workerId] = url;
     if (worker.iframe) {
         worker.iframe.dataset.testid = 'tw-plus-sandbox-frame';
@@ -127,14 +132,21 @@ export const loadSandboxedExtension = (manager: ScratchVM, dispatch: ScratchVM,
         if (!active) return;
         const message = event.data;
         if (!message || typeof message !== 'object') return;
+        if (diagnosticSource && message.failedCallStack) {
+            // Keep at most one for each pending call of the extension.
+            if (stacks.length < pendingCalls()) stacks.push(message.failedCallStack);
+            return;
+        }
         if (!message.service) {
             // A sandbox cannot inject a response into another channel's pending call.
             if (!responses.has(message.responseId)) return;
             const isExtensionCall = responses.get(message.responseId);
             responses.delete(message.responseId);
             dispatch._onMessage(worker, event);
-            if (diagnosticSource && isExtensionCall && message.error && manager._loadedExtensions.get(id) === service) {
-                const position = positionIn(message.stack, diagnosticSource);
+            const stack = isExtensionCall && message.error ? stacks.shift() : null;
+            if (!pendingCalls()) stacks.length = 0;
+            if (diagnosticSource && stack && manager._loadedExtensions.get(id) === service) {
+                const position = positionIn(stack, diagnosticSource);
                 if (position) {
                     for (const listener of listeners) {
                         try {
@@ -152,7 +164,7 @@ export const loadSandboxedExtension = (manager: ScratchVM, dispatch: ScratchVM,
             if (message.service === 'extensions' && message.method === 'allocateWorker') {
                 if (allocated) throw failure('REGISTRATION_FAILED', 'Sandbox allocated twice');
                 allocated = true;
-                reply(message, diagnosticSource ? [workerId, runtimeURL, true] : [workerId, url]);
+                reply(message, [workerId, runtimeURL]);
             } else if (message.service === 'dispatch' && message.method === 'setService') {
                 const name = args[0];
                 if (!allocated || name !== `extension.${workerId}.0` || names.size ||
