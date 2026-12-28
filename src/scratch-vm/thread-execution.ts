@@ -36,8 +36,12 @@ const restoreUtility = (saved: ReturnType<typeof saveUtility>) => {
  * @returns Frozen port object.
  */
 export const createThreadExecutionPort = (runtime: ScratchVM,
-    {Thread, Sequencer, Timer, execute, compilerExecute, compatBlockUtility}: HostParts) => {
+    {execute, compilerExecute, compatBlockUtility}: HostParts) => {
+    // The classes this runtime itself uses. A copy imported here could belong to another bundle.
+    const Sequencer = runtime.sequencer.constructor;
+    const Timer = runtime.sequencer.timer.constructor;
     const classify = (thread: ScratchVM) => {
+        const Thread = thread.constructor;
         if (thread.stack.length === 0 || thread.status === Thread.STATUS_DONE) return 'done';
         if (thread.status === Thread.STATUS_PROMISE_WAIT) return 'waiting';
         if (thread.status === Thread.STATUS_YIELD_TICK) return 'yielded';
@@ -70,7 +74,7 @@ export const createThreadExecutionPort = (runtime: ScratchVM,
      * @returns Where the thread stopped.
      */
     const runNow = (thread: ScratchVM, options?: {timeLimitMs?: number}): 'done' | 'waiting' | 'yielded' => {
-        if (!(thread instanceof Thread) || !runtime.threads.includes(thread)) {
+        if (!runtime.threads.includes(thread)) {
             throw new Error('Thread is not running in this runtime');
         }
         const sequencer = runtime.sequencer;
@@ -100,8 +104,8 @@ export const createThreadExecutionPort = (runtime: ScratchVM,
                 thread.warpTimer = null;
                 const status = classify(thread);
                 if (status) return status;
-                if (thread.status === Thread.STATUS_YIELD) {
-                    thread.status = Thread.STATUS_RUNNING;
+                if (thread.status === thread.constructor.STATUS_YIELD) {
+                    thread.status = thread.constructor.STATUS_RUNNING;
                 }
                 if (timer.timeElapsed() >= timeLimit) return 'yielded';
             }

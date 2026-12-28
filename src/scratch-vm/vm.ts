@@ -20,5 +20,4 @@ export interface VMModules {
 }
 
 /** What a VM's getHostParts() returns: the modules that VM itself uses. */
-export type HostParts = Record<'dispatch' | 'Thread' | 'Sequencer' | 'Timer' | 'execute' | 'compilerExecute' |
-    'compatBlockUtility', ScratchVM> & {createIframeWorker(): ScratchVM};
+export type HostParts = Record<'dispatch' | 'execute' | 'compilerExecute' | 'compatBlockUtility', ScratchVM> & {createIframeWorker(): ScratchVM};
