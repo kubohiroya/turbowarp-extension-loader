@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import {canTerminate, terminateWorker} from './iframe-worker.js';
 import type {ScratchVM} from './vm.js';
 
 const own = (object: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(object, key);
@@ -53,7 +54,7 @@ export const prepareLegacyReplacement = (manager: ScratchVM, dispatch: ScratchVM
             throw failure('UNSUPPORTED_LEGACY_EXTENSION', `Legacy ownership is not proven for ${id}`);
         }
         const remote = parsed.kind === 'extension';
-        if (remote ? !dispatch.workers.includes(provider) || typeof provider.terminate !== 'function' :
+        if (remote ? !dispatch.workers.includes(provider) || !canTerminate(provider) :
             dispatch.workers.includes(provider) || provider.isRemote) {
             throw failure('UNSUPPORTED_LEGACY_EXTENSION', `Legacy service type is inconsistent for ${id}`);
         }
@@ -223,7 +224,7 @@ export const prepareLegacyReplacement = (manager: ScratchVM, dispatch: ScratchVM
                 for (const worker of new Set(records.filter(record => record.remote).map(record => record.provider))) {
                     dispatch.workers = dispatch.workers.filter((item: unknown) => item !== worker);
                     try {
-                        worker.terminate();
+                        terminateWorker(worker);
                     } catch (error) {
                         errors.push(error);
                     }
