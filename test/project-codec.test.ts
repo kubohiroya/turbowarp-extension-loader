@@ -217,6 +217,24 @@ test('arbitrary preserved ZIP names cannot mutate the serialized file map protot
     assert.throws(() => inspectZip(new Uint8Array(), {maxArchiveBytes: NaN}), /Invalid maxArchiveBytes/);
 });
 
+test('an unchanged project is not parsed again, and any change is', async t => {
+    const io = createProjectIO({zip: Zip});
+    const {context} = await io.prepare(await fixture());
+    const text = '{"targets":[{"name":"Stage"}]}';
+    const parse = t.mock.method(JSON, 'parse');
+    const first = io.restoreJSON(text, context);
+    assert.equal(parse.mock.callCount(), 1);
+    assert.equal(io.restoreJSON(text, context), first);
+    assert.equal(parse.mock.callCount(), 1);
+    const changed = JSON.parse(io.restoreJSON('{"targets":[{"name":"Other"}]}', context));
+    assert.equal(changed.targets[0].name, 'Other');
+    // Another address is another context, so the same text is restored with it.
+    const uri = 'https://example.test/p/first.sb3';
+    const addressed = io.assignProjectURI(context!, uri);
+    assert.equal(JSON.parse(io.restoreJSON(text, addressed)).turboWarpPlus.uri, uri);
+    assert.equal(io.restoreJSON(text, context), first);
+});
+
 test('a project without an address gets one at its first save and keeps it on the next', async () => {
     const io = createProjectIO({zip: Zip});
     const prepared = await io.prepare(await fixture());

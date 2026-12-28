@@ -86,7 +86,13 @@ interface ZipEntry {
     readonly dir: boolean;
     internalStream(type: 'uint8array'): ZipEntryStream;
 }
-interface ProjectState {manifest: Manifest; project: ProjectJSON; files: Map<string, Uint8Array>}
+interface ProjectState {
+    manifest: Manifest; project: ProjectJSON; files: Map<string, Uint8Array>;
+    /** The last serialized project and what it became. A context never changes, so equal text has an equal result. */
+    restored?: {json: string; result: string};
+}
+/** Longer projects are converted every time instead of being kept in memory. */
+const MAX_REMEMBERED_JSON = 16_000_000;
 
 const DEFAULTS = Object.freeze({maxArchiveBytes: DEFAULT_TOTAL_BYTES, maxTotalBytes: DEFAULT_TOTAL_BYTES,
     maxEntryBytes: DEFAULT_ENTRY_BYTES, maxProjectBytes: DEFAULT_PROJECT_JSON_BYTES, maxEntries: 4096, maxRatio: 1000});
@@ -311,7 +317,13 @@ export function createProjectIO({zip: Zip, ...options}: ArchiveLimits & {zip?: Z
     function restoreJSON<T extends string | Record<string, unknown>>(json: T, context: ProjectContext | null): T {
         const state = get(context);
         if (!state) return json;
-        if (typeof json === 'string') return JSON.stringify(merged(parseJSON(encoder.encode(json), limits.maxProjectBytes) as ProjectJSON, state)) as T;
+        if (typeof json === 'string') {
+            // An editor serializes an unchanged project many times in a row while it converts a document.
+            if (state.restored?.json === json) return state.restored.result as T;
+            const result = JSON.stringify(merged(parseJSON(encoder.encode(json), limits.maxProjectBytes) as ProjectJSON, state));
+            state.restored = json.length <= MAX_REMEMBERED_JSON ? {json, result} : undefined;
+            return result as T;
+        }
         return merged(json as ProjectJSON, state) as T;
     }
     return Object.freeze({
