@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.11
+
+- `installHostServices(vm)` が、VM の `getHostParts()` の `Thread`、`Sequencer`、`Timer` を使わないようにする。それぞれの実行中のものから、その runtime 自身のクラスを得る。これらを返す VM でも返さない VM でも動く。公開 API と動作は変わらない。
+- 切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.10` に固定する。
+
 ## 0.19.10
 
 - `createTrustedCatalog` は、カタログの取得に失敗したとき、400 ms 待って1回だけ取り直す。これまでは通信が一度途切れただけでカタログを空とみなし、公式の拡張にも確認画面を出していた。取り直しは既存の制限時間（既定15秒）に含まれる。取り直しにも失敗した場合と、カタログの内容が不正な場合は、従来どおり何も信頼せず、次の判定で読み直す。
