@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.15
+
+- 中にスクリプトを入れられる値ブロックを置いたスクリプトを、コンパイルできるようにする。これまでは、中のスクリプトを値の入力として読もうとして失敗し、結果は正しくても、エディターに「IR: Unknown input」と表示していた。`installHostServices(vm)` が、VM の `getHostParts()` の `ScriptTreeGenerator` を使って直す。これを返さない VM の動作は変わらない。
+- 公開 API は変わらない。切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.14` に固定する。
+
 ## 0.19.14
 
 - 拡張を隔離する iframe の後片付けと、メッセージの送信元の確認を、VM の外から行う。VM の iframe の実装に `terminate()` や送信元の確認を足した scratch-vm は、必要なくなる。それらを持つ VM でも動く。
