@@ -73,7 +73,7 @@ test('the recorded address says which build the project has, embedded or not', a
 test('only a decision to change the build asks for the code to be replaced', async () => {
     const vm = vmFixture();
     let sent;
-    setExtensionAuthoringHost(vm, {configure: async (requests) => { sent = requests; }} as never);
+    setExtensionAuthoringHost(vm, {inspect: async () => null, configure: async (requests) => { sent = requests; }} as never);
     const decisions = new Map<string, ReviewDecision>([
         ['kept', {execution: 'unsandboxed', loading: 'embedded-file'}],
         ['changed', {execution: 'unsandboxed', loading: 'embedded-file', replace: true}]]);
@@ -101,7 +101,7 @@ test('apply forwards every selected and loaded row together with execution, form
     const entries = [entry('base'), entry('parent', ['base'])];
     const calls = [];
     const signal = new AbortController().signal;
-    setExtensionAuthoringHost(vm, {configure: async (...args) => calls.push(args)} as never);
+    setExtensionAuthoringHost(vm, {inspect: async () => null, configure: async (...args) => calls.push(args)} as never);
     const result = await applyPlusCatalogSettings(vm, selection(entries,
         [['base', 'sandboxed', 'embedded-data'], ['parent', 'unsandboxed', 'remote-non-cacheable']]), {signal});
     assert.deepEqual(result, ['base', 'parent']);
@@ -114,11 +114,38 @@ test('apply forwards every selected and loaded row together with execution, form
     setExtensionAuthoringHost(vm, null);
 });
 
+test('an extension the project already has keeps its version and address while others are added', async () => {
+    const forms = ['remote-non-cacheable', 'remote-cacheable', 'embedded-file', 'embedded-data'] as const;
+    const recorded = id => `https://catalog.test/old/${id}.js`;
+    const manifest = {extensions: [...forms, 'moved', 'rebuilt'].map(id => ({...spec(id, forms.find(form => form === id) ?? 'remote-cacheable'),
+        version: '1.0.0', dependencies: ['earlier'], source: {type: forms.find(form => form === id) ?? 'remote-cacheable', url: recorded(id)}}))};
+    const vm = vmFixture();
+    const sent = [];
+    setExtensionAuthoringHost(vm, {inspect: async () => manifest, configure: async requests => sent.push(requests)} as never);
+    const entries = [...forms, 'moved', 'rebuilt', 'added'].map(id => entry(id));
+    const {decisions} = await readPlusCatalogSettings(vm, entries);
+    decisions.set('moved', {execution: 'unsandboxed', loading: 'embedded-file'});
+    decisions.set('rebuilt', {...decisions.get('rebuilt'), replace: true});
+    decisions.set('added', {execution: 'unsandboxed', loading: 'remote-cacheable'});
+    // Every extension is available afterwards, whether or not it took part in the change.
+    assert.deepEqual(await applyPlusCatalogSettings(vm, {entries, decisions}), entries.map(({id}) => id));
+    assert.deepEqual(sent, [[
+        // Only the form changes: the code is still the version the project has.
+        {id: 'moved', url: recorded('moved'), execution: 'unsandboxed', distribution: 'embedded-file', dependencies: ['earlier'], version: '1.0.0'},
+        {id: 'rebuilt', url: entry('rebuilt').url, execution: 'unsandboxed', distribution: 'remote-cacheable', dependencies: [], version: '1.2.3', replace: true},
+        {id: 'added', url: entry('added').url, execution: 'unsandboxed', distribution: 'remote-cacheable', dependencies: [], version: '1.2.3'}
+    ]]);
+    const unchanged = entries.filter(({id}) => forms.some(form => form === id));
+    assert.deepEqual(await applyPlusCatalogSettings(vm, {entries: unchanged, decisions}), [...forms]);
+    assert.equal(sent.length, 1, 'nothing to change loads nothing');
+    setExtensionAuthoringHost(vm, null);
+});
+
 test('an empty selection does not call configure and forged deny choices reject the entire batch', async () => {
     const vm = vmFixture();
     const entries = [entry('denied'), entry('allowed')];
     const calls = [];
-    setExtensionAuthoringHost(vm, {configure: async requests => calls.push(requests)} as never);
+    setExtensionAuthoringHost(vm, {inspect: async () => null, configure: async requests => calls.push(requests)} as never);
     assert.deepEqual(await applyPlusCatalogSettings(vm, selection([], [])), []);
     await assert.rejects(applyPlusCatalogSettings(vm,
         selection(entries, [['denied', 'deny', 'remote-cacheable'], ['allowed', 'sandboxed', 'remote-cacheable']])),
@@ -130,7 +157,7 @@ test('an empty selection does not call configure and forged deny choices reject 
 test('denial of an already-loaded extension is rejected instead of claiming it stopped running', async () => {
     const vm = vmFixture([['loaded', 'extension.1.loaded']]);
     let calls = 0;
-    setExtensionAuthoringHost(vm, {configure: async () => { calls++; }} as never);
+    setExtensionAuthoringHost(vm, {inspect: async () => null, configure: async () => { calls++; }} as never);
     await assert.rejects(applyPlusCatalogSettings(vm, selection([entry('loaded')], [['loaded', 'deny', 'remote-cacheable']])),
         {code: 'MISSING_EXECUTION'});
     assert.equal(calls, 0);
@@ -142,7 +169,7 @@ test('missing or unknown execution prevents the entire batch from reaching confi
     for (const mode of [undefined, 'automatic']) {
         const vm = vmFixture();
         let calls = 0;
-        setExtensionAuthoringHost(vm, {configure: async () => { calls++; }} as never);
+        setExtensionAuthoringHost(vm, {inspect: async () => null, configure: async () => { calls++; }} as never);
         await assert.rejects(applyPlusCatalogSettings(vm, selection([entry('first'), entry('second')],
             [['first', 'sandboxed', 'remote-cacheable'], ['second', mode as ReviewDecision['execution'], 'remote-cacheable']])), {code: 'MISSING_EXECUTION'});
         assert.equal(calls, 0);
@@ -154,7 +181,7 @@ test('a missing form, or a retired spelling, is refused rather than defaulted or
     for (const loading of [undefined, 'remote', 'embedded', 'cached', 'automatic']) {
         const vm = vmFixture();
         let calls = 0;
-        setExtensionAuthoringHost(vm, {configure: async () => { calls++; }} as never);
+        setExtensionAuthoringHost(vm, {inspect: async () => null, configure: async () => { calls++; }} as never);
         await assert.rejects(applyPlusCatalogSettings(vm, selection([entry('first')], [['first', 'sandboxed', loading as ReviewDecision['loading']]])),
             {code: 'MISSING_LOADING'}, String(loading));
         assert.equal(calls, 0);
