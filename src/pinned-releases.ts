@@ -110,18 +110,19 @@ export function releaseVerifier(entries: readonly CatalogEntry[], policy: Releas
     };
 
     /**
-     * Whether code a project carries itself is a published release of an official extension.
+     * The address an official package published exactly this code at, for code a project carries
+     * itself; undefined when it is no published release of that extension.
      * Embedded code names no address, so the published file lists say which release to compare it
      * with. They only choose the address: the bytes served there decide, exactly as for a remote.
      */
-    const verifyEmbedded = async (code: ReleaseCode) => {
-        if (!wellFormed(code)) return false;
+    const locateEmbedded = async (code: ReleaseCode): Promise<string | undefined> => {
+        if (!wellFormed(code)) return undefined;
         for (const [pkg, ids] of packages) {
             if (!ids.has(code.id!)) continue;
             const url = await locate(pkg, code.actualSHA256);
-            if (url && await verify(url, code)) return true;
+            if (url && await verify(url, code)) return url;
         }
-        return false;
+        return undefined;
     };
-    return {verify, verifyEmbedded, published};
+    return {verify, locateEmbedded, published};
 }
