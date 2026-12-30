@@ -35,6 +35,8 @@ export interface PreparedProject {
     readonly manifest: Manifest | null;
     readonly input: unknown;
     readonly context: ProjectContext | null;
+    /** Explicitly saved palette and storage-only extensions that the VM cannot infer from blocks. */
+    readonly savedExtensionIDs?: readonly string[];
     readonly originalArchive?: VerifiedProjectArchive;
     readonly vmArchive?: VerifiedProjectArchive;
 }
@@ -53,6 +55,8 @@ export interface ProjectIO {
         read(path: string, options?: {signal?: AbortSignal; maxBytes?: number}): Promise<Uint8Array>;
         readData(id: string, options?: {signal?: AbortSignal; maxBytes?: number}): Promise<Uint8Array>;
     };
+    /** Derive a save-only context with the requested extensions and their dependencies. */
+    selectExtensions?(context: ProjectContext, ids: readonly string[]): ProjectContext;
     restoreJSON<T extends string | Record<string, unknown>>(json: T, context: ProjectContext | null): T;
     restoreFiles(files: Record<string, Uint8Array>, context: ProjectContext | null): Record<string, Uint8Array>;
     restoreArchive<T extends ZipArchive>(archive: T, context: ProjectContext | null): T;
@@ -369,10 +373,13 @@ export function createProjectIO({zip: Zip, ...options}: ArchiveLimits & {zip?: Z
             }
             cancelled(signal);
             const manifest = discoverManifest(project);
-            if (!manifest) return {manifest: null, input, context: null,
-                ...(originalArchive && {originalArchive, vmArchive: originalArchive})};
-            // A manifest is only discovered on a plain object; the fields used below are checked first.
+            // discoverManifest has checked that this is a plain project object.
             const data = project as ProjectJSON;
+            const info = data.turboWarpPlusProject as Record<string, unknown> | undefined;
+            const saved = info?.schemaVersion === 1 && typeof info.includeUnusedExtensions === 'boolean' &&
+                Array.isArray(data.extensions) ? {savedExtensionIDs: data.extensions.filter(id => typeof id === 'string')} : {};
+            if (!manifest) return {manifest: null, input, context: null, ...saved,
+                ...(originalArchive && {originalArchive, vmArchive: originalArchive})};
             if (data.extensions !== undefined && (!Array.isArray(data.extensions) || data.extensions.some(id => typeof id !== 'string'))) throw new LoaderError('INVALID_PROJECT', 'Project extensions must be an ID array');
             if (data.extensionURLs !== undefined && (!data.extensionURLs || typeof data.extensionURLs !== 'object' || Array.isArray(data.extensionURLs))) throw new LoaderError('INVALID_PROJECT', 'Project extensionURLs must be an object');
             for (const spec of manifest.extensions) if (spec.source.type === 'embedded-file' && !files.has(spec.source.path)) fail('Missing embedded extension entry');
@@ -399,7 +406,7 @@ export function createProjectIO({zip: Zip, ...options}: ArchiveLimits & {zip?: Z
                 if (originalArchive) vmArchive = archiveView(legacy, text, files, encoder.encode(text), true);
             } else prepared = typeof input === 'object' && !bytes && !(input instanceof Blob) ? legacy : JSON.stringify(legacy);
             cancelled(signal);
-            return {manifest, input: prepared, context, ...(originalArchive && {originalArchive, vmArchive})};
+            return {manifest, input: prepared, context, ...saved, ...(originalArchive && {originalArchive, vmArchive})};
         },
         activate(context: ProjectContext | null) { get(context); active = context; },
         embeddedReader: Object.freeze({
@@ -427,6 +434,30 @@ export function createProjectIO({zip: Zip, ...options}: ArchiveLimits & {zip?: Z
                 return bytes;
             }
         }),
+        selectExtensions(context: ProjectContext, ids: readonly string[]) {
+            const state = get(context)!;
+            const keep = new Set(ids);
+            // Validated manifests are in dependency-first order.
+            const specs = state.manifest.extensions;
+            for (let index = specs.length - 1; index >= 0; index--) {
+                const spec = specs[index]!;
+                if (keep.has(spec.id)) for (const id of spec.dependencies) keep.add(id);
+            }
+            const extensions = specs.filter(spec => keep.has(spec.id));
+            if (extensions.length === specs.length) return context;
+            const files = new Map(state.files);
+            const paths = (spec: typeof specs[number]) => [
+                ...(spec.source.type === 'embedded-file' ? [spec.source.path] : []),
+                ...(spec.build?.artifacts.map(artifact => artifact.path) ?? [])
+            ];
+            const shared = new Set(extensions.flatMap(paths));
+            for (const spec of specs) {
+                if (!keep.has(spec.id)) for (const path of paths(spec)) if (!shared.has(path)) files.delete(path);
+            }
+            const next = Object.freeze({});
+            contexts.set(next, {manifest: {...state.manifest, extensions}, project: state.project, files});
+            return next;
+        },
         restoreJSON,
         restoreFiles(files: Record<string, Uint8Array>, context: ProjectContext | null): Record<string, Uint8Array> {
             const state = get(context);

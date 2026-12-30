@@ -14,6 +14,7 @@
 import {isWorthAskingAgain, validateManifest, type ExtensionSpec, type Manifest, type OperationOptions} from '../index.js';
 import type {ScratchVM} from './vm.js';
 
+import {projectExtensions} from './project-extensions.js';
 import {projectSerializationOptions} from './serialization-context.js';
 
 const isScratch1Project = (input: unknown) => {
@@ -53,6 +54,8 @@ export interface ProjectExtensionLoader {
     unload(): Promise<unknown>;
 }
 interface Loading {
+    savedExtensionIDs?: readonly string[];
+    inherited: Set<string>;
     manifest: Manifest | null;
     approvedAddition?: ExtensionSpec | void;
     signal: AbortSignal;
@@ -111,6 +114,8 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
     let queue = Promise.resolve();
     let loading: Loading | null = null;
     let savedContext: Port = null;
+    // Legacy extensions stay registered across project switches in a single VM.
+    let inherited = new Set<string>();
     // The address of the project open now, as its manifest names it, or undefined: none, or no
     // manifest. The host is told each time it changes, which is how the cache knows whose bucket
     // a fetched extension is filed under.
@@ -231,7 +236,9 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
                 checkActive();
                 const context = prepared.context ?? null;
                 if (io.activate) io.activate(context);
-                loading = {manifest: prepared.manifest, approvedAddition, signal: controller.signal, loaded: false, registration: null, progress};
+                loading = {manifest: prepared.manifest, approvedAddition, signal: controller.signal, loaded: false,
+                    savedExtensionIDs: prepared.savedExtensionIDs, inherited: new Set(vm.extensionManager?._loadedExtensions?.keys()),
+                    registration: null, progress};
                 progress?.('project');
                 const runVM = (projectInput: unknown) => originals.loadProject.call(vm, projectInput, ...args);
                 const result = await (archive ? host.projectArchives.load(prepared.input, prepared.vmArchive, runVM) :
@@ -241,6 +248,7 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
                 if (prepared.manifest !== null && !loading!.loaded) {
                     throw failure('UNSUPPORTED_HOST', 'The VM did not invoke its extension loading hook');
                 }
+                inherited = loading!.inherited;
                 savedContext = context;
                 if (restoredPayloads) {
                     await payloads.loaded(restoredPayloads, controller.signal);
@@ -288,7 +296,12 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
     };
     const loadExtensions = async function(ids: Iterable<string>, urls: Map<string, string> = new Map(), ...args: unknown[]) {
         checkActive();
-        if (loading?.progress && [...ids].length) loading.progress('extensions');
+        if (loading) {
+            const requested = new Set([...ids, ...(loading.savedExtensionIDs ?? [])]);
+            ids = requested;
+            for (const id of requested) loading.inherited.delete(id);
+            if (loading.progress && requested.size) loading.progress('extensions');
+        }
         if (!loading || loading.manifest === null) {
             return extensionStep(() => originals._loadExtensions.call(vm, ids, urls, ...args));
         }
@@ -329,23 +342,42 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
         const remainingURLs = new Map([...urls].filter(([id]) => !handled.has(id)));
         return extensionStep(() => originals._loadExtensions.call(vm, remaining, remainingURLs, ...args));
     };
+    // The VM calls toJSON synchronously inside both archive writers. Keep the same filtered
+    // context for the companion files, without replacing the open project's full context.
+    let writing: {context?: Port} | undefined;
     const toJSON = function(...args: unknown[]) {
         canSave();
-        const json = originals.toJSON.apply(vm, args);
-        // Standalone sprite export must not acquire a whole-project manifest, nor an address.
-        if (savedContext === null || args[0]) return json;
-        return restored(io.restoreJSON(json, contextForSave()));
+        let json = originals.toJSON.apply(vm, args);
+        if (args[0]) return json;
+        let context = contextForSave();
+        const options = projectSerializationOptions(vm);
+        if (typeof options?.includeUnusedExtensions === 'boolean') {
+            const all = options.extensionSnapshot || options.includeUnusedExtensions;
+            const project = projectExtensions(vm, json, all, inherited);
+            if (context && !all && io.selectExtensions) context = io.selectExtensions(context, project.extensions);
+            if (writing) writing.context = context;
+            json = JSON.stringify(project);
+        }
+        return context === null ? json : restored(io.restoreJSON(json, context));
+    };
+    const write = (original: Port, args: unknown[], restore: Port) => {
+        canSave();
+        const outer = writing;
+        writing = {};
+        try {
+            const output = original.apply(vm, args);
+            const context = writing.context ?? contextForSave();
+            return context === null ? output : restored(restore.call(io, output, context));
+        } finally {
+            writing = outer;
+        }
     };
     const saveZip = function(...args: unknown[]) {
-        canSave();
-        const zip = originals._saveProjectZip.apply(vm, args);
-        const archive = savedContext === null ? zip : restored(io.restoreArchive(zip, contextForSave()));
+        const archive = write(originals._saveProjectZip, args, io.restoreArchive);
         return payloads?.active ? payloads.writeZip(archive) : archive;
     };
     const saveFiles = function(...args: unknown[]) {
-        canSave();
-        const files = originals.saveProjectSb3DontZip.apply(vm, args);
-        return savedContext === null ? files : restored(io.restoreFiles(files, contextForSave()));
+        return write(originals.saveProjectSb3DontZip, args, io.restoreFiles);
     };
 
     const wrappers = {loadProject, _loadExtensions: loadExtensions, toJSON,
