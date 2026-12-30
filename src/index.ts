@@ -91,6 +91,8 @@ export interface AuthorizedCode extends ResolvedCode {
     readonly authorization: Readonly<{allowed: true; scope: 'digest'; sha256: string}>;
 }
 export interface OperationOptions {
+    /** Same-project authoring only. All existing specs must match exactly. */
+    append?: boolean;
     signal?: AbortSignal;
     /**
      * Extension IDs the person opening the project will not keep a copy of in this browser.
@@ -154,6 +156,7 @@ export interface LoadResult {readonly ids: readonly string[]; readonly manifest:
 export type LoaderStatus = 'idle' | 'loading' | 'loaded' | 'unloading' | 'failed';
 export type LoadedExtensionIdentity = Readonly<Pick<ExtensionSpec, 'id' | 'sha256' | 'execution'>>;
 export interface ExtensionLoader {
+    canAppend(manifest: unknown): boolean;
     load(manifest: unknown, options?: OperationOptions): Promise<LoadResult>;
     loadProject(project: unknown, options?: OperationOptions): Promise<LoadResult>;
     unload(): Promise<void>;
@@ -509,6 +512,14 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
     let state: LoaderStatus = 'idle';
     const noExtensions: readonly LoadedExtensionIdentity[] = Object.freeze([]);
     let loaded = noExtensions;
+    let committed = new Map<string, string>();
+    let committedBytes = 0;
+    const canAppend = (input: unknown) => {
+        if (state !== 'loaded') return false;
+        const next = validateManifest(input, limits);
+        const records = new Map(next.extensions.map(spec => [spec.id, JSON.stringify(spec)]));
+        return [...committed].every(([id, spec]) => records.get(id) === spec);
+    };
     const loadedIds = () => Object.freeze(loaded.map(({id}) => id));
     const report = (event: DiagnosticEvent) => { try { ports.diagnostics?.(Object.freeze({...event})); } catch { /* Diagnostics must not alter authorization. */ } };
 
@@ -585,8 +596,8 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
         return result;
     }
 
-    async function load(input: unknown, {signal: externalSignal, declineCaching}: OperationOptions = {}): Promise<LoadResult> {
-        if (state !== 'idle') fail('BUSY', 'Unload the previous project before another load');
+    async function load(input: unknown, {signal: externalSignal, declineCaching, append}: OperationOptions = {}): Promise<LoadResult> {
+        if (append ? !canAppend(input) : state !== 'idle') fail('BUSY', 'Unload the previous project before another load');
         const manifest = validateManifest(input, limits);
         const controller = new AbortController();
         const abort = () => controller.abort(externalSignal!.reason);
@@ -598,8 +609,9 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
         const authorized: AuthorizedCode[] = [];
         state = 'loading';
         try {
-            const budget = {bytes: 0};
+            const budget = {bytes: committedBytes};
             for (const spec of manifest.extensions) {
+                if (committed.has(spec.id)) continue;
                 const code = await resolve(spec, signal, budget, declineCaching);
                 const decision = await guarded(() => ports.trustProvider.authorize(code, {signal}), signal);
                 if (decision?.allowed !== true || decision.scope !== 'digest' || decision.sha256 !== code.sha256) fail('TRUST_DENIED', 'Host did not approve this exact extension digest', spec.id);
@@ -623,8 +635,10 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
                 await transaction.commit({signal});
                 checkSignal(signal);
             }
-            loaded = Object.freeze(authorized.map(({id, actualSHA256, execution}) =>
-                Object.freeze({id, sha256: actualSHA256, execution})));
+            loaded = Object.freeze([...loaded, ...authorized.map(({id, actualSHA256, execution}) =>
+                Object.freeze({id, sha256: actualSHA256, execution}))]);
+            committedBytes = budget.bytes;
+            committed = new Map(manifest.extensions.map(spec => [spec.id, JSON.stringify(spec)]));
             state = 'loaded';
             const ids = loadedIds();
             report({type: 'loaded', ids});
@@ -642,7 +656,7 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
                         new AggregateError([error, rollback.rollbackError]));
                 }
             }
-            if (state !== 'failed') state = 'idle';
+            if (state !== 'failed') state = append ? 'loaded' : 'idle';
             // Rollback is done, so nothing of this operation should still be running on its signal:
             // stop the port work the core has already stopped waiting for, retries included.
             controller.abort(error);
@@ -657,7 +671,7 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
     }
 
     return Object.freeze({
-        load,
+        load, canAppend,
         async loadProject(project: unknown, options?: OperationOptions): Promise<LoadResult> {
             if (state !== 'idle') fail('BUSY', 'Unload the previous project before another load');
             const manifest = discoverManifest(project, limits);
@@ -671,6 +685,8 @@ export function createExtensionLoader(ports: LoaderPorts, options: LoaderOptions
             try {
                 await ports.registrar.unload(loaded.map(({id}) => id).reverse());
                 loaded = noExtensions;
+                committed.clear();
+                committedBytes = 0;
                 state = 'idle';
             }
             catch (cause) { state = 'failed'; throw new LoaderError('UNLOAD_FAILED', 'Host could not unload extensions', undefined, cause); }

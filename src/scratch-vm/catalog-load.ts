@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import {serializeCatalog, uniqueBuilds} from './catalog-operation.js';
 /**
  * Load a reviewed dependency order through the VM without persisting trust.
  *
@@ -25,7 +26,8 @@ export interface CatalogLoadPermissions {
     beginReview(security: object, modes: Map<string, string>): () => void;
     canLoad(security: object, url: string): boolean | Promise<boolean>;
 }
-const loadPlusExtensions = async (vm: CatalogLoadVM, entries: readonly CatalogLoadEntry[], choices: ReadonlyMap<string, string>, {beginReview, canLoad}: CatalogLoadPermissions) => {
+const loadPlusExtensions = async (vm: CatalogLoadVM, entries: readonly CatalogLoadEntry[], choices: ReadonlyMap<string, string>, {beginReview, canLoad}: CatalogLoadPermissions) => serializeCatalog(vm, entries, async () => {
+    entries = uniqueBuilds(entries);
     const manager = vm.extensionManager;
     const security = manager.securityManager;
     const modes = new Map<string, string>();
@@ -66,6 +68,6 @@ const loadPlusExtensions = async (vm: CatalogLoadVM, entries: readonly CatalogLo
         releaseReview();
     }
     return loaded;
-};
+});
 
 export default loadPlusExtensions;

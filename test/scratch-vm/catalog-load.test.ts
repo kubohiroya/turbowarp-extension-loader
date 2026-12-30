@@ -74,3 +74,31 @@ test('legacy catalog failure releases reviewed modes, keeps earlier dependencies
     assert.equal(reviewsOpened, 2);
     assert.equal(reviewsReleased, 2);
 });
+
+test('overlapping sets and a standalone request load each ID once, in either order', async () => {
+    for (const reverse of [false,true]) {
+        const seen: string[] = [];
+        const manager = {securityManager:{},isExtensionLoaded:(id:string)=>seen.includes(id),
+            loadExtensionURL:async (id:string)=>{await Promise.resolve(); seen.push(id);}};
+        const vm={extensionManager:manager};
+        const load=(ids:string[])=>loadCatalog(vm, ids.map(id=>({id,url:id,dependencies:[]})),
+            new Map(ids.map(id=>[id,'sandboxed'])),{canLoad:()=>true,beginReview:()=>()=>{}});
+        const sets=[['camera','qr','scan'],['rtc','pair','camera','scan']];
+        if(reverse) sets.reverse();
+        await Promise.all([...sets,['camera']].map(load));
+        for(const set of sets)await load(set);
+        assert.deepEqual(seen.sort(),['camera','pair','qr','rtc','scan']);
+    }
+});
+
+test('a failed in-flight load is shared, a conflicting build is refused and a later retry succeeds',async()=>{
+    let calls=0;
+    const vm={extensionManager:{securityManager:{},isExtensionLoaded:()=>calls>1,
+        loadExtensionURL:async()=>{if(++calls===1)throw new Error('offline');}}};
+    const load=(url:string)=>loadCatalog(vm,[{id:'a',url,dependencies:[]}],new Map([[url,'sandboxed']]),
+        {canLoad:()=>true,beginReview:()=>()=>{}});
+    const first=load('a'), second=load('a'), conflict=load('b');
+    await Promise.all([assert.rejects(first,/offline/),assert.rejects(second,/offline/),assert.rejects(conflict,{code:'ID_CONFLICT'})]);
+    assert.equal(calls,1);
+    assert.deepEqual(await load('a'),['a']);
+});
