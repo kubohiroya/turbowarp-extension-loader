@@ -119,6 +119,39 @@ function assertAvailable(vm: ScratchVM, id: string, self?: object) {
     }
 }
 
+/**
+ * The editor's block forms, as one extension object may register them.
+ *
+ * Opening a project replaces every extension object, but the old one can still hear the runtime:
+ * several extensions put their forms back at `PROJECT_LOADED`, after the new object registered the
+ * same ones, and the project then failed to open. So whatever an object registered ends with it,
+ * and what it registers afterwards has no effect.
+ */
+function ownBlockEditors(api: Provider) {
+    const removers = new Set<() => unknown>();
+    let ended = false;
+    const owned = {...api};
+    for (const [name, register] of Object.entries(api)) {
+        if (!name.startsWith('register') || typeof register !== 'function') continue;
+        owned[name] = (...args: unknown[]) => {
+            if (ended) return () => {};
+            const remove = register.apply(api, args);
+            if (typeof remove !== 'function') return remove;
+            const once = () => { if (removers.delete(once)) return remove(); };
+            removers.add(once);
+            return once;
+        };
+    }
+    return {api: Object.freeze(owned), dispose() {
+        ended = true;
+        const failures: unknown[] = [];
+        for (const remove of [...removers].reverse()) {
+            try { remove(); } catch (cause) { failures.push(cause); }
+        }
+        if (failures.length) throw new AggregateError(failures, 'Block editor cleanup failed');
+    }};
+}
+
 /** Preserve the VM runner's permission helpers without sharing global.Scratch. */
 function createScratchAPI(vm: ScratchVM, register: (object: Provider) => void, {ScratchCommon, createTranslate, staticFetch}: VMModules) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -183,8 +216,12 @@ function createScratchAPI(vm: ScratchVM, register: (object: Provider) => void, {
         for (const listener of added) vm.removeListener('LOCALE_CHANGED', listener);
         throw cause;
     }
+    const editors = Scratch.gui?.blockEditors ? ownBlockEditors(Scratch.gui.blockEditors) : null;
+    // The host may hand every extension the same object, so it is extended rather than changed.
+    if (editors) Scratch.gui = Object.create(Scratch.gui, {blockEditors: {value: editors.api, enumerable: true}});
     return {Scratch, dispose() {
         for (const listener of added) vm.removeListener('LOCALE_CHANGED', listener);
+        editors?.dispose();
     }};
 }
 
@@ -219,7 +256,7 @@ export function createVMExtensionRegistrar(vm: ScratchVM, {registrationTimeoutMs
         try { runtime.stopAll(); } catch (cause) { failures.push(cause); }
         try { if (typeof record.object?.dispose === 'function') await record.object.dispose(); }
         catch (cause) { failures.push(cause); }
-        record.api?.dispose();
+        try { record.api?.dispose(); } catch (cause) { failures.push(cause); }
         for (const name of TABLES) {
             for (const key of Object.keys(runtime[name])) {
                 if (key.startsWith(`${record.id}_`)) delete runtime[name][key];
