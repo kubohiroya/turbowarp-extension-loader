@@ -18,11 +18,13 @@ interface CatalogSnapshot {
     releases?: ReturnType<typeof releaseVerifier>;
     urls: Set<string>;
     digests: Map<string, string>;
+    /** `id#sha256` to the address the catalog lists those bytes at. */
+    listedBy: Map<string, string>;
     listedDigests: Set<string>;
 }
 type CatalogCode = ReleaseCode;
 const empty: CatalogSnapshot = Object.freeze({
-    revoked: new Set<string>(), urls: new Set<string>(), digests: new Map<string, string>(), listedDigests: new Set<string>()
+    revoked: new Set<string>(), urls: new Set<string>(), digests: new Map<string, string>(), listedBy: new Map<string, string>(), listedDigests: new Set<string>()
 });
 
 /** The pause before the catalog's one repeated read: the first pause extension downloads use too. */
@@ -72,6 +74,7 @@ export const createTrustedCatalog = ({
                 .then(data => {
                     const urls = new Set<string>();
                     const digests = new Map<string, string>();
+                    const listedBy = new Map<string, string>();
                     const entries = parseCatalog(data);
                     const rows = releases ? (data as {revoked?: unknown}).revoked : undefined;
                     if (rows !== undefined && (!Array.isArray(rows) || rows.some(row =>
@@ -86,16 +89,20 @@ export const createTrustedCatalog = ({
                     const verifier = releases && releaseVerifier(entries, releases, timeoutMs, named as OfficialExtension[]);
                     for (const item of allowed) {
                         urls.add(item.url);
-                        if (item.sha256) digests.set(item.url, item.sha256);
+                        if (item.sha256) {
+                            digests.set(item.url, item.sha256);
+                            if (item.id) listedBy.set(`${item.id}#${item.sha256}`, item.url);
+                        }
                         for (const variant of item.variants ?? []) {
                             if (revoked.has(variant.sha256)) continue;
                             urls.add(variant.url);
                             digests.set(variant.url, variant.sha256);
+                            if (item.id) listedBy.set(`${item.id}#${variant.sha256}`, variant.url);
                         }
                     }
                     listedDigests.clear();
                     for (const digest of digests.values()) listedDigests.add(digest);
-                    return {urls, digests, revoked, releases: verifier, listedDigests: new Set(digests.values())};
+                    return {urls, digests, listedBy, revoked, releases: verifier, listedDigests: new Set(digests.values())};
                 })
                 .catch(() => {
                     pending = null;
@@ -175,7 +182,18 @@ export const createTrustedCatalog = ({
             }
             if (listedDigests.has(code.actualSHA256)) return true;
             if (!verifier || !code.source?.type.startsWith('embedded')) return false;
-            return verifier.verifyEmbedded({...reviews.get(code.source), ...code});
+            return await verifier.locateEmbedded({...reviews.get(code.source), ...code}) !== undefined;
+        },
+        /**
+         * Where the catalog or an official package published exactly these bytes, so a review can say
+         * which release a project carries. It approves nothing: ask `isTrustedCode` for that.
+         * @param {object} code The extension ID and the SHA-256 of the bytes in the project.
+         * @returns {Promise<string|undefined>} The exact address, or undefined when none is known.
+         */
+        async publishedURL ({id, sha256}: {id: string; sha256: string}): Promise<string | undefined> {
+            const {listedBy, releases: verifier} = await load();
+            return listedBy.get(`${id}#${sha256}`) ??
+                verifier?.locateEmbedded({id, actualSHA256: sha256, execution: 'unsandboxed'});
         }
     });
 };

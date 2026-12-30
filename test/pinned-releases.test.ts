@@ -141,6 +141,20 @@ test('an earlier official release embedded in a project needs no approval', asyn
     }
 });
 
+test('embedded code can be traced to the address it was published at', async () => {
+    const {catalog} = embeddedFixture();
+    assert.equal(await catalog.publishedURL({id: spec.id, sha256}), url);
+    // The catalog's own build is known without a search.
+    const current = embeddedFixture();
+    assert.equal(await current.catalog.publishedURL({id: spec.id, sha256: latest}), base + '1.3.0/dist/variant.js');
+    assert.deepEqual(current.requests, []);
+    // A claimed ID, a list that names other bytes, or code nobody published leads nowhere.
+    assert.equal(await catalog.publishedURL({id: 'other', sha256}), undefined);
+    assert.equal(await catalog.publishedURL({id: spec.id, sha256: 'e'.repeat(64)}), undefined);
+    assert.equal(await embeddedFixture({served: new TextEncoder().encode('other')}).catalog.publishedURL({id: spec.id, sha256}), undefined);
+    assert.equal(await embeddedFixture({fail: () => true}).catalog.publishedURL({id: spec.id, sha256}), undefined);
+});
+
 test('embedded code is not trusted on a file list, an ID or a path alone', async () => {
     // The list names a match, but the published bytes are different.
     assert.equal(await embeddedFixture({served: new TextEncoder().encode('other')}).catalog.isTrustedCode(embedded), false);
