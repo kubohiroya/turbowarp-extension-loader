@@ -14,6 +14,7 @@
 import {isWorthAskingAgain, validateManifest, type ExtensionSpec, type Manifest, type OperationOptions} from '../index.js';
 import type {ScratchVM} from './vm.js';
 
+import {catalogInputs} from './catalog-operation.js';
 import {projectExtensions} from './project-extensions.js';
 import {projectSerializationOptions} from './serialization-context.js';
 
@@ -50,10 +51,12 @@ export interface ProjectLoaderHost {
 }
 /** What the bridge uses of the Loader (`createExtensionLoader`): loading a manifest, and unloading. */
 export interface ProjectExtensionLoader {
+    canAppend?(manifest: unknown): boolean;
     load(manifest: Manifest, options?: OperationOptions): Promise<{readonly ids: readonly string[]}>;
     unload(): Promise<unknown>;
 }
 interface Loading {
+    append?: boolean;
     savedExtensionIDs?: readonly string[];
     inherited: Set<string>;
     manifest: Manifest | null;
@@ -196,6 +199,7 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
         checkActive();
         const progress = host.captureProjectProgress?.();
         const archive = host.projectArchives?.capture(vm);
+        const sameProject = input != null && catalogInputs.get(vm) === input;
         const approvedAddition = host.onProjectLoadStart?.(input);
         payloads?.loadStarted();
         pending++;
@@ -229,14 +233,16 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
                 savedContext = null;
                 // Known before the VM loads, so what the Loader fetches for it is filed under it.
                 tellProjectURI(typeof prepared.manifest?.uri === 'string' ? prepared.manifest.uri : undefined);
-                if (hasLoaded) {
+                const append = hasLoaded && sameProject && prepared.manifest != null &&
+                    loader.canAppend?.(prepared.manifest) === true;
+                if (hasLoaded && !append) {
                     await loader.unload();
                     hasLoaded = false;
                 }
                 checkActive();
                 const context = prepared.context ?? null;
                 if (io.activate) io.activate(context);
-                loading = {manifest: prepared.manifest, approvedAddition, signal: controller.signal, loaded: false,
+                loading = {append, manifest: prepared.manifest, approvedAddition, signal: controller.signal, loaded: false,
                     savedExtensionIDs: prepared.savedExtensionIDs, inherited: new Set(vm.extensionManager?._loadedExtensions?.keys()),
                     registration: null, progress};
                 progress?.('project');
@@ -325,10 +331,10 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
             checkActive();
             othersLoaded = true;
             context.registration = loader.load(context.manifest!,
-                {signal: context.signal, declineCaching: answer.declineCaching});
+                {signal: context.signal, ...(context.append ? {append: true} : {}), declineCaching: answer.declineCaching});
             context.registration.then(answer.release, answer.release);
         }
-        const registration = context.registration ??= loader.load(context.manifest!, {signal: context.signal});
+        const registration = context.registration ??= loader.load(context.manifest!, {signal: context.signal, ...(context.append ? {append: true} : {})});
         const result = await extensionStep(() => registration);
         hasLoaded = true;
         checkActive();

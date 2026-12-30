@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import {serializeCatalog, uniqueBuilds} from './catalog-operation.js';
 /**
  * What the library reads and writes about a project's extensions.
  *
@@ -26,6 +27,8 @@ export interface ReviewDecision {
  * the screen can start from it instead of putting the catalog's main build in its place.
  */
 export interface RecordedDecision extends ReviewDecision {
+    version?: string;
+    sha256?: string;
     /** The address the code came from, whichever form holds it; absent when none was recorded. */
     url?: string;
 }
@@ -64,6 +67,7 @@ export const readPlusCatalogSettings = async (vm: CatalogVM, entries: readonly C
         if (!execution && !spec) continue;
         decisions.set(entry.id, {execution: execution || 'unsandboxed',
             ...(spec ? {loading: spec.source.type} : {}),
+            ...(spec?.version ? {version: spec.version, sha256: spec.sha256} : {}),
             ...(spec?.source.url === undefined ? {} : {url: spec.source.url})});
     }
     return {decisions};
@@ -80,7 +84,9 @@ export const readPlusCatalogSettings = async (vm: CatalogVM, entries: readonly C
  *     `decisions`, the screen's `ReviewDecision` for each by extension ID.
  * @returns {Promise<Array<string>>} Available extension IDs.
  */
-export const applyPlusCatalogSettings = async (vm: CatalogVM, {entries, decisions}: {entries: CatalogEntry[]; decisions: Map<string, ReviewDecision>}, {signal}: {signal?: AbortSignal} = {}) => {
+export const applyPlusCatalogSettings = async (vm: CatalogVM, {entries, decisions}: {entries: CatalogEntry[]; decisions: Map<string, ReviewDecision>}, {signal}: {signal?: AbortSignal} = {}) => serializeCatalog(vm, entries, async () => {
+    if (signal?.aborted) throw Object.assign(new Error('Cancelled'), {code:'CANCELLED'});
+    entries = uniqueBuilds(entries);
     const authoring = authoringHost(vm);
     if (!authoring) {
         throw Object.assign(new Error('Enable the Plus extension Loader before changing distribution'),
@@ -111,4 +117,4 @@ export const applyPlusCatalogSettings = async (vm: CatalogVM, {entries, decision
     }
     if (requests.length) await authoring.configure(requests, {signal});
     return entries.map(entry => entry.id);
-};
+});

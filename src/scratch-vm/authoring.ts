@@ -12,6 +12,7 @@ import {
     prepareCatalogExtensionChanges, readProjectAuthoringState
 } from '../project-catalog.js';
 
+import {catalogInputs} from './catalog-operation.js';
 import {withProjectSerialization} from './serialization-context.js';
 import {createProjectAddresser} from './project-address.js';
 import {DEFAULT_LOADER_LIMITS} from '../limits.js';
@@ -281,9 +282,14 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
                     legacy = ports.registrar.prepareLegacyReplacement(legacyIds);
                 }
                 // The core has already obtained the host's approval for these exact bytes.
-                const loading = load(prepared.projectBytes, prepared.spec);
-                appliedRevision = revision;
-                await loading;
+                if (prepare === prepareCatalogExtensionChanges) catalogInputs.set(vm, prepared.projectBytes);
+                try {
+                    const loading = load(prepared.projectBytes, prepared.spec);
+                    appliedRevision = revision;
+                    await loading;
+                } finally {
+                    catalogInputs.delete(vm);
+                }
                 if (disposed || operation.controller.signal.aborted || revision !== appliedRevision) {
                     throw failure('PROJECT_CHANGED', 'A different project was opened while adding the extension');
                 }

@@ -352,3 +352,24 @@ test('fetch port disables redirects/credentials and streams a bounded response',
     assert.equal(request!.options!.referrerPolicy, 'no-referrer');
     await assert.rejects(fetcher.fetch('https://example.org/fixture.js', {signal: controller.signal, maxBytes: 2}), codeIs('INVALID_BYTES'));
 });
+
+test('an additive catalog update verifies and registers only new specs, retaining the total limit', async () => {
+    const first = spec('first');
+    const next = {...spec('second',{type:'embedded-file',path:'extensions/second.js'}),dependencies:['first']};
+    const both = manifest(first,next);
+    const {loader,calls} = host();
+    await loader.load(manifest(first));
+    assert.equal(loader.canAppend(both),true);
+    assert.equal(loader.canAppend(manifest({...first,execution:'sandboxed'},next)),false);
+    assert.equal(loader.canAppend(manifest(spec('other'))),false);
+    await assert.rejects(loader.load(both),codeIs('BUSY'));
+    await loader.load(both,{append:true});
+    await loader.load(both,{append:true});
+    assert.deepEqual(calls.filter(c=>c[0]==='register').map(c=>c[1]),['first','second']);
+    await loader.unload();
+    assert.deepEqual(calls.at(-1),['unload',['second','first']]);
+    const limited = host({},{maxTotalBytes:fixture.length}).loader;
+    await limited.load(manifest(first));
+    await assert.rejects(limited.load(both,{append:true}),codeIs('TOTAL_SIZE_LIMIT'));
+    assert.deepEqual(limited.getState(),{status:'loaded',ids:['first']});
+});
