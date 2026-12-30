@@ -43,7 +43,7 @@ test('actual VM service prefixes restore execution while the manifest restores t
     const {decisions} = await readPlusCatalogSettings(vm, entries);
     // What is running wins over what the manifest requested, and the form is read as it is spelled.
     assert.deepEqual([...decisions], [['outside', {execution: 'unsandboxed', loading: 'embedded-file'}],
-        ['inside', {execution: 'sandboxed', loading: 'remote-cacheable'}]]);
+        ['inside', {execution: 'sandboxed', loading: 'remote-cacheable', url: entry('inside').url}]]);
     setExtensionAuthoringHost(vm, null);
 });
 
@@ -56,6 +56,29 @@ test('every one of the four forms passes through unchanged, and a running entry 
     assert.deepEqual(forms.map(form => decisions.get(form).loading), forms);
     // The screen offers its own default form for a row the project has not recorded one for.
     assert.deepEqual(decisions.get('legacy'), {execution: 'sandboxed'});
+    setExtensionAuthoringHost(vm, null);
+});
+
+test('the recorded address says which build the project has, embedded or not', async () => {
+    const url = 'https://catalog.test/build.startup-flags.js';
+    const forms = ['remote-non-cacheable', 'remote-cacheable', 'embedded-file', 'embedded-data'];
+    const vm = vmFixture();
+    setExtensionAuthoringHost(vm, {inspect: async () => ({extensions: forms.map(form =>
+        ({...spec(form, form), source: {...spec(form, form).source, url}}))})} as never);
+    const {decisions} = await readPlusCatalogSettings(vm, forms.map(form => entry(form)));
+    assert.deepEqual(forms.map(form => decisions.get(form).url), forms.map(() => url));
+    setExtensionAuthoringHost(vm, null);
+});
+
+test('only a decision to change the build asks for the code to be replaced', async () => {
+    const vm = vmFixture();
+    let sent;
+    setExtensionAuthoringHost(vm, {configure: async (requests) => { sent = requests; }} as never);
+    const decisions = new Map<string, ReviewDecision>([
+        ['kept', {execution: 'unsandboxed', loading: 'embedded-file'}],
+        ['changed', {execution: 'unsandboxed', loading: 'embedded-file', replace: true}]]);
+    await applyPlusCatalogSettings(vm, {entries: [entry('kept'), entry('changed')], decisions});
+    assert.deepEqual(sent.map(({id, replace}) => [id, replace]), [['kept', undefined], ['changed', true]]);
     setExtensionAuthoringHost(vm, null);
 });
 
