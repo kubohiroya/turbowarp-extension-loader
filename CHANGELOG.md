@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.16
+
+- `readPlusCatalogSettings` の `decisions` に、作品に記録された提供元のアドレス `url` を加える。1つの版が同じ拡張を複数のビルドで配るとき、追加の画面は、作品が使っているビルドから始められる。これまでは、別の拡張を追加するだけで、カタログの既定のビルドに置き換わっていた。記録がなければ `url` は省く。
+- `applyPlusCatalogSettings` の `ReviewDecision` と、`prepareCatalogExtensionChanges` の依頼に、`replace` を加える。作品がすでに持つ拡張を、同じ拡張の別のビルドに入れ替える。入れ替えるコードは、新しく追加する拡張と同じように、ホストに確認する。指定しなければ、これまでどおり作品のコードを保ち、中身の違うアドレスは `DIGEST_MISMATCH` で断る。
+- ほかの公開 API と動作は変わらない。切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.15` に固定する。
+
 ## 0.19.15
 
 - 中にスクリプトを入れられる値ブロックを置いたスクリプトを、コンパイルできるようにする。これまでは、中のスクリプトを値の入力として読もうとして失敗し、結果は正しくても、エディターに「IR: Unknown input」と表示していた。`installHostServices(vm)` が、VM の `getHostParts()` の `ScriptTreeGenerator` を使って直す。これを返さない VM の動作は変わらない。

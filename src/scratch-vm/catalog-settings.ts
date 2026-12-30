@@ -16,6 +16,18 @@ export interface CatalogEntry {id: string; url: string; dependencies?: readonly 
 export interface ReviewDecision {
     execution: 'deny' | 'sandboxed' | 'unsandboxed';
     loading?: 'remote-non-cacheable' | 'remote-cacheable' | 'embedded-file' | 'embedded-data';
+    /** The person chose another build of an extension the project already has, so its code is replaced. */
+    replace?: true;
+}
+/**
+ * What a project already says about an extension.
+ *
+ * One release may ship an extension in several builds. `url` tells which one the project has, so
+ * the screen can start from it instead of putting the catalog's main build in its place.
+ */
+export interface RecordedDecision extends ReviewDecision {
+    /** The address the code came from, whichever form holds it; absent when none was recorded. */
+    url?: string;
 }
 export interface CatalogVM {
     extensionManager: {isExtensionLoaded(id: string): boolean; _loadedExtensions: {get(id: string): unknown}};
@@ -32,13 +44,13 @@ const LOADINGS = ['remote-non-cacheable', 'remote-cacheable', 'embedded-file', '
  * yet has no starting decision, and the screen offers its own defaults.
  * @param {object} vm Owning VM.
  * @param {Array<object>} entries Catalog entries.
- * @returns {Promise<object>} `decisions`: a `ReviewDecision` by extension ID.
+ * @returns {Promise<object>} `decisions`: a `RecordedDecision` by extension ID.
  */
 export const readPlusCatalogSettings = async (vm: CatalogVM, entries: readonly CatalogEntry[]) => {
     const authoring = authoringHost(vm);
     const manifest = authoring ? await authoring.inspect() : null;
     const saved = new Map<string, Manifest['extensions'][number]>((manifest?.extensions || []).map(spec => [spec.id, spec]));
-    const decisions = new Map<string, ReviewDecision>();
+    const decisions = new Map<string, RecordedDecision>();
     for (const entry of entries) {
         const spec = saved.get(entry.id);
         let execution = spec?.execution;
@@ -51,7 +63,8 @@ export const readPlusCatalogSettings = async (vm: CatalogVM, entries: readonly C
         }
         if (!execution && !spec) continue;
         decisions.set(entry.id, {execution: execution || 'unsandboxed',
-            ...(spec ? {loading: spec.source.type} : {})});
+            ...(spec ? {loading: spec.source.type} : {}),
+            ...(spec?.source.url === undefined ? {} : {url: spec.source.url})});
     }
     return {decisions};
 };
@@ -71,7 +84,7 @@ export const applyPlusCatalogSettings = async (vm: CatalogVM, {entries, decision
     }
     const requests = [];
     for (const entry of entries) {
-        const {execution, loading} = decisions.get(entry.id) || {};
+        const {execution, loading, replace} = decisions.get(entry.id) || {};
         if (!EXECUTIONS.includes(execution ?? '')) {
             throw Object.assign(new Error(`Choose an execution mode for ${entry.id}`), {code: 'MISSING_EXECUTION'});
         }
@@ -84,7 +97,8 @@ export const applyPlusCatalogSettings = async (vm: CatalogVM, {entries, decision
             execution,
             distribution: loading,
             dependencies: entry.dependencies || [],
-            version: entry.metadata?.version});
+            version: entry.metadata?.version,
+            ...(replace ? {replace} : {})});
     }
     if (!requests.length) return [];
     await authoring.configure(requests, {signal});

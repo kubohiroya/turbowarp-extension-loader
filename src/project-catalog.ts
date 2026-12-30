@@ -23,6 +23,14 @@ export interface CatalogExtensionRequest {
     execution: ExecutionMode;
     dependencies?: string[];
     version?: string;
+    /**
+     * The author chose another build of an extension the project already has.
+     *
+     * Without it the project keeps its own bytes, and an address that serves anything else is
+     * refused. With it the bytes at `url` take their place, and the host is asked about them like
+     * those of an extension being added.
+     */
+    replace?: boolean;
 }
 export interface CatalogOptions {
     zip: ZipConstructor;
@@ -118,7 +126,8 @@ export async function prepareCatalogExtensionChanges(input: unknown, requests: C
                 ...(request.version ? {version: request.version} : {})}]}, loaderOptions).extensions[0];
             if (request.dependencies !== undefined && (!Array.isArray(request.dependencies) ||
                 request.dependencies.some(id => typeof id !== 'string'))) fail('INVALID_ADDITION', 'Invalid catalog dependencies', spec.id);
-            return {...spec, distribution: request.distribution, dependencies: [...(request.dependencies || [])]};
+            return {...spec, distribution: request.distribution, dependencies: [...(request.dependencies || [])],
+                replace: request.replace === true};
         });
         const io = createProjectIO({zip: Zip, ...archiveOptions});
         const prepared = await wait(() => io.prepare(input, {signal}));
@@ -160,10 +169,11 @@ export async function prepareCatalogExtensionChanges(input: unknown, requests: C
         // Bytes for a data carrier, kept until the project document is written.
         const carriers = new Map<string, Uint8Array>();
         for (const choice of choices) {
-            const old = previous.get(choice.id);
-            if (old?.build) {
-                if (choice.distribution === old.source.type && choice.source.url === old.source.url && choice.execution === old.execution &&
-                    (choice.version === undefined || choice.version === old.version) && JSON.stringify(choice.dependencies) === JSON.stringify(old.dependencies)) continue;
+            const existing = previous.get(choice.id);
+            const old = choice.replace ? undefined : existing;
+            if (existing?.build) {
+                if (!choice.replace && choice.distribution === existing.source.type && choice.source.url === existing.source.url && choice.execution === existing.execution &&
+                    (choice.version === undefined || choice.version === existing.version) && JSON.stringify(choice.dependencies) === JSON.stringify(existing.dependencies)) continue;
                 fail('BUILD_RECORD_CONVERSION', 'A source build record requires an explicit rebuild or migration', choice.id);
             }
             const replaced = prepared.manifest?.extensions.find(spec => spec.id === choice.id)?.source;

@@ -345,3 +345,25 @@ test('the host assigns a project its address, and saying nothing keeps the one i
     // The same rule as every other address this family records.
     await assert.rejects(add(kept.projectBytes, 'http://example.test/a.sb3'), {code: 'INVALID_PROJECT_URI'});
 });
+
+test('another build replaces the project\'s own only when the author chose it, and the host is asked about it', async () => {
+    const other = 'https://catalog.test/sample.startup-flags.js';
+    const bytes = encoder.encode('another build');
+    const ports = () => host({sources: new Map([[other, bytes]])});
+    const forms = ['remote-non-cacheable', 'remote-cacheable', 'embedded-file', 'embedded-data'] as const;
+    for (const distribution of forms) {
+        const initial = await prepareCatalogExtensionChanges(await archive(), [request('sample', {distribution, version: '1.0.0'})], host(), {zip: Zip});
+        const change = {distribution, url: other, version: '1.1.0'};
+        await assert.rejects(prepareCatalogExtensionChanges(initial.projectBytes, [request('sample', change)], ports(), {zip: Zip}),
+            {code: 'DIGEST_MISMATCH'});
+        const asked = ports();
+        const replaced = await prepareCatalogExtensionChanges(initial.projectBytes, [request('sample', {...change, replace: true})], asked, {zip: Zip});
+        const [spec] = replaced.manifest.extensions;
+        assert.deepEqual([spec!.sha256, spec!.version, spec!.source.url], [hash(bytes), '1.1.0', other]);
+        assert.ok(asked.approvals.some(code => code.sha256 === hash(bytes)));
+        const {zip} = await decode(replaced);
+        assert.equal(zip.file(`extensions/sample-${hash(content('sample'))}.js`), null, 'the replaced copy is gone');
+        await assert.rejects(prepareCatalogExtensionChanges(initial.projectBytes, [request('sample', {...change, replace: true})],
+            host({allow: code => code.sha256 !== hash(bytes), sources: new Map([[other, bytes]])}), {zip: Zip}));
+    }
+});
