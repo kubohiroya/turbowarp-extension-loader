@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.19
+
+- 作品を開き直すと「The editor ID or an opcode is already registered.」で失敗する不具合を直す。開き直すたびに拡張は作り直されるが、前の拡張も runtime の合図を受け取り続け、ブロックの編集画面をもう一度登録していた。登録器は、拡張が `Scratch.gui.blockEditors` に登録したものを、その拡張と一緒に終わらせる。その後の登録は何もしない。
+- 拡張の側の変更は要らない。公開済みの版でも直る。公開 API は変わらない。切り戻しは `@kubohiroya/turbowarp-extension-loader@0.19.18` に固定する。
+
 ## 0.19.18
 
 - `createTrustedCatalog` に `publishedURL({id, sha256})` を加える。作品が埋め込んでいるコードと同じバイト列が、公式パッケージのどの版として公開されたかをアドレスで返す。確認画面が、埋め込まれた古い版の版番号と公開元を示すために使う。許可の判断には使わない。判断はこれまでどおり `isTrustedCode` が行う。

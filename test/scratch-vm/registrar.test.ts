@@ -366,3 +366,47 @@ test('a foreign object placed at runtime.ext_<id> during evaluation conflicts an
         assert.equal(vm.extensionManager.isExtensionLoaded('realfixture'), false);
     } finally { clean(vm); }
 });
+
+test('what an extension registered with the editor ends with it, even when its old object registers again', async () => {
+    // Like several published extensions: the forms are released with the runtime and come back at PROJECT_LOADED.
+    const code = extension('realfixture', `
+        const runtime = Scratch.vm.runtime;
+        const forms = Scratch.gui.blockEditors;
+        let remove = forms.registerFixedInputEditor({editorId: 'form'});
+        const source = forms.registerSourceEditor({editorId: 'source'});
+        source();
+        runtime.on('RUNTIME_DISPOSED', () => remove());
+        runtime.on('PROJECT_LOADED', () => { remove = forms.registerFixedInputEditor({editorId: 'form'}); });
+        Scratch.vm.forms = forms;
+    `);
+    const {vm, loader, manifest} = setup({code});
+    const registered = new Set();
+    const register = kind => ({editorId}) => {
+        const key = kind + editorId;
+        if (registered.has(key)) throw new Error('The editor ID or an opcode is already registered.');
+        registered.add(key);
+        return () => { if (!registered.delete(key)) throw new Error('Removed twice'); };
+    };
+    const shared = Object.freeze({apiVersion: 1, registerFixedInputEditor: register('fixed-'), registerSourceEditor: register('source-')});
+    const gui = {hostOwned: true, blockEditors: shared};
+    vm.on('CREATE_UNSANDBOXED_EXTENSION_API', Scratch => { Scratch.gui = gui; });
+    try {
+        await loader.load(manifest);
+        assert.equal(vm.forms.apiVersion, 1);
+        assert.deepEqual([...registered], ['fixed-form']);
+        for (let project = 0; project < 3; project++) {
+            vm.runtime.emit('RUNTIME_DISPOSED');
+            await loader.unload();
+            assert.deepEqual([...registered], []);
+            await loader.load(manifest);
+            assert.deepEqual([...registered], ['fixed-form'], 'the new object registered its own');
+            // Every earlier object still hears this; only the current one may answer.
+            vm.runtime.emit('RUNTIME_DISPOSED');
+            vm.runtime.emit('PROJECT_LOADED');
+            assert.deepEqual([...registered], ['fixed-form']);
+        }
+        await loader.unload();
+        assert.deepEqual([...registered], [], 'nothing outlives the extension');
+        assert.equal(gui.blockEditors, shared, 'the host object is left as it was');
+    } finally { clean(vm); }
+});
