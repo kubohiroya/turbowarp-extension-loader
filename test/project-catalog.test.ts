@@ -367,3 +367,15 @@ test('another build replaces the project\'s own only when the author chose it, a
             host({allow: code => code.sha256 !== hash(bytes), sources: new Map([[other, bytes]])}), {zip: Zip}));
     }
 });
+
+test('an extension written into the project document survives a selection that leaves it out', async () => {
+    const initial = await prepareCatalogExtensionChanges(await archive(),
+        [request('kept', {distribution: 'embedded-data', version: '1.0.0'})], host(), {zip: Zip});
+    const before = await decode(initial);
+    const ports = host();
+    const result = await prepareCatalogExtensionChanges(initial.projectBytes, [request('added')], ports, {zip: Zip});
+    const {json} = await decode(result);
+    assert.equal(json.extensionURLs.kept, before.json.extensionURLs.kept);
+    assert.deepEqual(result.manifest.extensions.find(spec => spec.id === 'kept'), initial.manifest.extensions[0]);
+    assert.ok(!ports.fetches.includes(url('kept')), 'its address is not asked again');
+});
