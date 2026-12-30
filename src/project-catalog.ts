@@ -228,7 +228,8 @@ export async function prepareCatalogExtensionChanges(input: unknown, requests: C
         project.extensions = [...new Set([...(project.extensions || []), ...manifest.extensions.map(spec => spec.id)])];
         const urls = {...(project.extensionURLs || {})};
         for (const spec of manifest.extensions) {
-            if (spec.source.type === 'embedded-data') urls[spec.id] = dataCarrier(carriers.get(spec.id)!);
+            // An extension outside this selection keeps its bytes, which its address in the document carries.
+            if (spec.source.type === 'embedded-data') urls[spec.id] = dataCarrier(carriers.get(spec.id) ?? encoder.encode(previous.get(spec.id)!.code));
             else delete urls[spec.id];
         }
         project.extensionURLs = urls;

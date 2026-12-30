@@ -71,6 +71,10 @@ export const readPlusCatalogSettings = async (vm: CatalogVM, entries: readonly C
 
 /**
  * Apply a dependency-ordered selection in one host transaction.
+ *
+ * The screen answers for every extension the project already has, not only for the ones being
+ * added. Those keep the version they have: the catalog may list a newer one by now, and moving to
+ * it is a decision of its own. One that is answered as it already is takes no part in the change.
  * @param {object} vm Owning VM.
  * @param {object} selection `entries`, the chosen catalog entries in dependency order, and
  *     `decisions`, the screen's `ReviewDecision` for each by extension ID.
@@ -82,6 +86,9 @@ export const applyPlusCatalogSettings = async (vm: CatalogVM, {entries, decision
         throw Object.assign(new Error('Enable the Plus extension Loader before changing distribution'),
             {code: 'LOADER_DISABLED'});
     }
+    if (!entries.length) return [];
+    const manifest = await authoring.inspect();
+    const saved = new Map((manifest?.extensions || []).map(spec => [spec.id, spec] as const));
     const requests = [];
     for (const entry of entries) {
         const {execution, loading, replace} = decisions.get(entry.id) || {};
@@ -92,15 +99,16 @@ export const applyPlusCatalogSettings = async (vm: CatalogVM, {entries, decision
         if (!LOADINGS.includes(loading ?? '')) {
             throw Object.assign(new Error(`Choose how ${entry.id} loads`), {code: 'MISSING_LOADING'});
         }
+        const kept = replace ? undefined : saved.get(entry.id);
+        if (kept && kept.execution === execution && kept.source.type === loading) continue;
         requests.push({id: entry.id,
-            url: entry.url,
+            url: kept?.source.url ?? entry.url,
             execution,
             distribution: loading,
-            dependencies: entry.dependencies || [],
-            version: entry.metadata?.version,
+            dependencies: kept?.dependencies ?? entry.dependencies ?? [],
+            version: kept ? kept.version : entry.metadata?.version,
             ...(replace ? {replace} : {})});
     }
-    if (!requests.length) return [];
-    await authoring.configure(requests, {signal});
-    return requests.map(request => request.id);
+    if (requests.length) await authoring.configure(requests, {signal});
+    return entries.map(entry => entry.id);
 };
