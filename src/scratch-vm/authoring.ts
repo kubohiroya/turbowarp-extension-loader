@@ -227,7 +227,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
             let appliedRevision: number | null = null;
             let legacy: Port;
             try {
-                original = await snapshot();
+                original = await withProjectSerialization(vm, {extensionSnapshot: true}, snapshot);
                 const assertCurrent = () => {
                     if (disposed || operation.controller.signal.aborted || revision !== originalRevision) {
                         throw failure('PROJECT_CHANGED', 'The project changed or extension addition was cancelled');
@@ -384,7 +384,7 @@ export const createExtensionAuthoringController = (vm: ScratchVM, {
         async inspect () {
             if (disposed || pending) throw failure('PROJECT_BUSY', 'Wait for the active project operation');
             const current = revision;
-            const input = await withProjectSerialization(vm, {preview: true}, () => vm.saveProjectSb3('arraybuffer'));
+            const input = await withProjectSerialization(vm, {preview: true, extensionSnapshot: true}, () => vm.saveProjectSb3('arraybuffer'));
             const manifest = await readProjectAuthoringState(input, {zip, archiveOptions});
             if (current !== revision || disposed) {
                 throw failure('PROJECT_CHANGED', 'The project changed during inspection');

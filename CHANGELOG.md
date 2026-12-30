@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.20
+
+- 作品ごとの `includeUnusedExtensions` に応じて、パレットに追加しただけの機能拡張の保存と復元を切り替えられます。オフでも配置済みのブロック、表示中のモニター、保存データに必要な拡張と依存先を残します。未指定なら従来どおりです。
+- 切り戻す場合は `@kubohiroya/turbowarp-extension-loader@0.19.19` に固定します。
+
 ## 0.19.19
 
 - 作品を開き直すと「The editor ID or an opcode is already registered.」で失敗する不具合を直す。開き直すたびに拡張は作り直されるが、前の拡張も runtime の合図を受け取り続け、ブロックの編集画面をもう一度登録していた。登録器は、拡張が `Scratch.gui.blockEditors` に登録したものを、その拡張と一緒に終わらせる。その後の登録は何もしない。

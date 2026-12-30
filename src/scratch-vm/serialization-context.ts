@@ -1,4 +1,11 @@
-type Options = {title?: string; preview?: boolean; deferCommit?: (commit: () => void) => void};
+type Options = {
+    includeUnusedExtensions?: boolean;
+    /** Authoring reloads the whole project, including palette entries not used by blocks yet. */
+    extensionSnapshot?: boolean;
+    title?: string;
+    preview?: boolean;
+    deferCommit?: (commit: () => void) => void;
+};
 const optionsByVM = new WeakMap<object, Options>();
 export const projectSerializationOptions = (vm: object) => optionsByVM.get(vm);
 
