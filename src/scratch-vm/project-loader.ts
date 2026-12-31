@@ -15,7 +15,7 @@ import {isWorthAskingAgain, validateManifest, type ExtensionSpec, type Manifest,
 import type {ScratchVM} from './vm.js';
 
 import {catalogInputs} from './catalog-operation.js';
-import {projectExtensions} from './project-extensions.js';
+import {legacyProviderStorage, projectExtensions} from './project-extensions.js';
 import {projectSerializationOptions} from './serialization-context.js';
 
 const isScratch1Project = (input: unknown) => {
@@ -117,6 +117,7 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
     let queue = Promise.resolve();
     let loading: Loading | null = null;
     let savedContext: Port = null;
+    let manifestIDs = new Set<string>();
     // Legacy extensions stay registered across project switches in a single VM.
     let inherited = new Set<string>();
     // The address of the project open now, as its manifest names it, or undefined: none, or no
@@ -256,6 +257,7 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
                 }
                 inherited = loading!.inherited;
                 savedContext = context;
+                manifestIDs = new Set(loading!.manifest?.extensions.map(spec => spec.id));
                 if (restoredPayloads) {
                     await payloads.loaded(restoredPayloads, controller.signal);
                     checkActive();
@@ -363,6 +365,8 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
             if (context && !all && io.selectExtensions) context = io.selectExtensions(context, project.extensions);
             if (writing) writing.context = context;
             json = JSON.stringify(project);
+        } else if (context) {
+            json = legacyProviderStorage(vm, json, manifestIDs);
         }
         return context === null ? json : restored(io.restoreJSON(json, context));
     };

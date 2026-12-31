@@ -12,19 +12,11 @@ export function projectExtensions(vm: ScratchVM, json: string, includeUnused: bo
     if (includeUnused) {
         for (const id of loaded.keys()) if (!inherited.has(id)) ids.add(id);
     }
-    const retainStorage = (source: Record<string, unknown> | undefined, output: ProjectJSON) => {
-        if (!source) return;
-        const entries = Object.entries(source).filter(([id, value]) =>
-            value != null && (loaded.has(id) || ids.has(id)));
-        if (!entries.length) return;
-        for (const [id] of entries) ids.add(id);
-        output.extensionStorage = Object.fromEntries(entries);
-    };
-    retainStorage(vm.runtime?.extensionStorage, project);
-    const targets = vm.runtime?.targets?.filter((target: {isOriginal: boolean}) => target.isOriginal);
-    if (Array.isArray(project.targets)) {
-        project.targets.forEach((target, index) => retainStorage(targets?.[index]?.extensionStorage, target));
-    }
+    retainStorage(vm, () => project, id => {
+        if (!loaded.has(id) && !ids.has(id)) return false;
+        ids.add(id);
+        return true;
+    });
     project.extensions = [...ids];
     const urls = manager?.getExtensionURLs?.() ?? {};
     const extra = project.extensions.filter(id => Object.hasOwn(urls, id) && typeof urls[id] === 'string');
@@ -32,4 +24,30 @@ export function projectExtensions(vm: ScratchVM, json: string, includeUnused: bo
         project.extensionURLs = {...project.extensionURLs, ...Object.fromEntries(extra.map(id => [id, urls[id]]))};
     }
     return project;
+}
+
+function retainStorage(vm: ScratchVM, getProject: () => ProjectJSON, include: (id: string) => boolean) {
+    const copy = (source: Record<string, unknown> | undefined, index?: number) => {
+        if (!source) return;
+        const entries = Object.entries(source).filter(([id, value]) => value != null && include(id));
+        if (!entries.length) return;
+        const project = getProject();
+        const output = index === undefined ? project : Array.isArray(project.targets) && project.targets[index];
+        if (output) output.extensionStorage = {...output.extensionStorage, ...Object.fromEntries(entries)};
+    };
+    copy(vm.runtime?.extensionStorage);
+    let index = 0;
+    for (const target of vm.runtime?.targets ?? []) {
+        if (target.isOriginal) copy(target.extensionStorage, index++);
+    }
+}
+
+/** Keep the legacy manifest and its providers' data without requesting unrelated extensions.
+ * Avoid parsing a second time when there is no live storage to supplement. */
+export function legacyProviderStorage(vm: ScratchVM, json: string, providers: ReadonlySet<string>) {
+    const loaded = vm.extensionManager?._loadedExtensions;
+    if (!providers.size || !loaded?.size) return json;
+    let project: ProjectJSON | undefined;
+    retainStorage(vm, () => project ??= JSON.parse(json), id => providers.has(id) && loaded.has(id));
+    return project ? JSON.stringify(project) : json;
 }
