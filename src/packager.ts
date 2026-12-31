@@ -210,14 +210,19 @@ export async function migrateLegacyDataURL({id, url, sha256, metadata}: LegacyDa
     return Object.freeze({spec: manifest.extensions[0], bytes: encoder.encode(record.code), metadata: metadataFor({[id]: metadata}, id)});
 }
 
-/** Additional policy for a generated single HTML document. The runtime still requires user approval. */
-export function restrictOfflineHTML(html: string): string {
+/**
+ * Additional policy for generated HTML. The runtime still requires user approval. `network` lists the
+ * origins the document may reach; `hosted` also lets it read the files a ZIP keeps beside it.
+ */
+export function restrictOfflineHTML(html: string, {network = [], hosted = false}: {network?: readonly string[]; hosted?: boolean} = {}): string {
     if (typeof html !== 'string' || !/<head(?:\s[^>]*)?>/i.test(html)) throw new TypeError('A complete HTML document is required');
-    const policy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; worker-src blob:; child-src blob:; base-uri 'none'; form-action 'none'";
+    const policy = `default-src 'none'; script-src${hosted ? " 'self'" : ''} 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'unsafe-inline'; ${networkPolicy(hosted ? ["'self'", ...network] : network)}; worker-src blob:; child-src blob:; base-uri 'none'; form-action 'none'`;
     // Multiple CSP policies intersect: the Packager's permissive CSP cannot loosen this one.
     return html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}\n<meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }
 import {runtimeSettingsScript, type RuntimeSettings} from './packager-settings.js';
+import {networkPolicy, networkScript, parseNetworkAddresses} from './packager-network.js';
+export {parseNetworkAddresses} from './packager-network.js';
 export {packagerPageMessages} from './packager-messages.js';
 export {applyPackagerSettings, defaultPackagerSettings, editorRuntimeSettings, initialRuntimeSettings, type PackagerSettings, type RuntimeSettings} from './packager-settings.js';
 export {customExtensions, pinCustomExtensions, type CustomExtensionError, type PinCustomExtensionsOptions} from './custom-extensions.js';
@@ -235,6 +240,8 @@ export interface PlusPackagerOptions {
     embeddedProjectData?: boolean;
     /** How the VM runs the project, over what the project carries; see `initialRuntimeSettings`. */
     runtime?: {settings: RuntimeSettings; stageManaged: boolean};
+    /** Origins the output may reach, as `parseNetworkAddresses` returns them. The recipient is asked. None by default. */
+    network?: readonly string[];
     /** The archive limits the recipient's Loader applies; they travel with the HTML. */
     archiveOptions: Record<string, number>;
 }
@@ -261,8 +268,8 @@ const SHA256 = /^[0-9a-f]{64}$/;
  * The bootstrap is supplied by the trusted build, never by project metadata.
  */
 export function configurePlusPackager(packager: any, prepared: any, {
-    runtimeBundle, locale = 'ja', scaffoldingAssets, trustedDigests = [], embeddedProjectData = false, runtime, archiveOptions
-}: PlusPackagerOptions) {
+    runtimeBundle, locale = 'ja', scaffoldingAssets, trustedDigests = [], embeddedProjectData = false, runtime, network = [], archiveOptions
+}: PlusPackagerOptions, target: 'html' | 'zip' = 'html') {
     if (!prepared?.offline || !(prepared.projectBytes instanceof Uint8Array) ||
         !prepared.manifest || !packager?.options || typeof packager.package !== 'function') {
         throw packagerFailure('INVALID_PACKAGE', 'A verified offline Plus bundle and Packager instance are required');
@@ -297,6 +304,10 @@ export function configurePlusPackager(packager: any, prepared: any, {
             return inlineAssets[name];
         };
     }
+    // The addresses go into the policy as they are, so only what names one origin is let through.
+    if (parseNetworkAddresses(network.join('\n')).join() !== network.join()) {
+        throw packagerFailure('INVALID_NETWORK_ADDRESS', 'Network addresses must be distinct origins');
+    }
     const analysis = packager.project?.analysis || {
         stageVariables: [], stageComments: [], usesMusic: true, usesSteamworks: false, extensions: []
     };
@@ -310,7 +321,7 @@ export function configurePlusPackager(packager: any, prepared: any, {
     // The limits travel with the HTML: the runtime bundle no longer holds a copy of them.
     const options = JSON.stringify({enabled: true, locale, trustedDigests,
         ...(embeddedProjectData ? {embeddedProjectData} : {}), archiveOptions}).replace(/</g, '\\u003c');
-    packager.options.target = 'html';
+    packager.options.target = target;
     packager.options.cloudVariables = {...packager.options.cloudVariables, mode: 'none'};
     packager.options.custom = {...packager.options.custom, js: `
 ${script}
@@ -332,7 +343,7 @@ ${script}
     const host = runtime.installPlusExtensionHost(vm, ${options});
     if (!host || host.enabled !== true) throw new Error('Plus runtime is disabled');
     globalThis.__TW_PLUS_PACKAGE_HOST__ = host;
-    ready = true;
+    ready = true;${network.length || target === 'zip' ? networkScript(network, locale) : ''}
 })();`};
     return packager;
 }
@@ -345,6 +356,22 @@ export async function packagePlusHTML(packager: any, prepared: any, options: Plu
         throw packagerFailure('INVALID_PACKAGE_OUTPUT', 'Packager did not return a single HTML document');
     }
     const html = typeof result.data === 'string' ? result.data : new TextDecoder('utf-8', {fatal: true}).decode(result.data);
-    const restricted = restrictOfflineHTML(html);
+    const restricted = restrictOfflineHTML(html, options);
     return {...result, data: typeof result.data === 'string' ? restricted : new TextEncoder().encode(restricted)};
+}
+
+/**
+ * Generate a ZIP for a web server: `index.html`, its script and the project file. A browser does not let
+ * a page opened from the disk read the project file beside it, so the ZIP has to be served.
+ */
+export async function packagePlusZIP(packager: any, prepared: any, {zip: Zip, ...options}: PlusPackagerOptions & {zip: ZipConstructor}):
+    Promise<{type: string; data: Uint8Array; filename?: string}> {
+    configurePlusPackager(packager, prepared, options, 'zip');
+    const result = await packager.package();
+    if (result.type !== 'application/zip') throw packagerFailure('INVALID_PACKAGE_OUTPUT', 'Packager did not return a ZIP');
+    const archive = await Zip.loadAsync(result.data, {checkCRC32: true, createFolders: false});
+    const page = archive.file('index.html');
+    if (!page || !archive.file('project.zip')) throw packagerFailure('INVALID_PACKAGE_OUTPUT', 'The ZIP has no index.html or project file');
+    archive.file('index.html', restrictOfflineHTML(await page.async('string'), {...options, hosted: true}));
+    return {...result, data: await archive.generateAsync({type: 'uint8array', compression: 'DEFLATE'})};
 }

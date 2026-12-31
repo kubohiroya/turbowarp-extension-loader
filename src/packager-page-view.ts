@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
 // Original Plus Editor page markup and styles, relicensed by their rights holder.
+import {parseNetworkAddresses} from './packager-network.js';
 import {defaultPackagerSettings, type PackagerSettings, type RuntimeSettings} from './packager-settings.js';
 
 export function createPackagerPageView(document: Document, editorURL: string) {
     const style = document.createElement('style');
     style.textContent = `
-body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-serif}main{max-width:760px;margin:48px auto;padding:32px;background:white;border-radius:18px;box-shadow:0 12px 40px #0f172a12}h1{font-size:28px;line-height:1.3;margin-top:0}label{display:block;margin:24px 0}input[type=file]{display:block;margin-top:8px}button,a.download{font:inherit;border:0;border-radius:8px;padding:12px 18px;background:#1d4ed8;color:white;cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:wait}button:focus-visible,a:focus-visible{outline:3px solid #60a5fa;outline-offset:3px}.note{padding:16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px}p[role=status]{min-height:52px}[hidden]{display:none!important}fieldset{border:0;margin:0;padding:0;min-width:0}details{margin:24px 0;padding:12px 16px;border:1px solid #cbd5e1;border-radius:8px}summary{cursor:pointer;font-weight:600}summary:focus-visible{outline:3px solid #60a5fa;outline-offset:3px}h2{font-size:17px;margin:20px 0 4px}details label{margin:8px 0}input[type=text],input[type=number]{font:inherit;box-sizing:border-box;width:100%;padding:8px;border:1px solid #94a3b8;border-radius:6px}input[type=color]{vertical-align:middle;margin-right:8px}@media(max-width:800px){main{margin:12px;padding:24px}}
+body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-serif}main{max-width:760px;margin:48px auto;padding:32px;background:white;border-radius:18px;box-shadow:0 12px 40px #0f172a12}h1{font-size:28px;line-height:1.3;margin-top:0}label{display:block;margin:24px 0}input[type=file]{display:block;margin-top:8px}button,a.download{font:inherit;border:0;border-radius:8px;padding:12px 18px;background:#1d4ed8;color:white;cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:wait}button:focus-visible,a:focus-visible{outline:3px solid #60a5fa;outline-offset:3px}.note{padding:16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px}p[role=status]{min-height:52px}[hidden]{display:none!important}fieldset{border:0;margin:0;padding:0;min-width:0}details{margin:24px 0;padding:12px 16px;border:1px solid #cbd5e1;border-radius:8px}summary{cursor:pointer;font-weight:600}summary:focus-visible{outline:3px solid #60a5fa;outline-offset:3px}h2{font-size:17px;margin:20px 0 4px}details label{margin:8px 0}input[type=text],input[type=number],textarea{font:inherit;box-sizing:border-box;width:100%;padding:8px;border:1px solid #94a3b8;border-radius:6px}input[type=color]{vertical-align:middle;margin-right:8px}@media(max-width:800px){main{margin:12px;padding:24px}}
 `;
     const content = document.createElement('div');
     content.innerHTML = `<main>
 <h1>TurboWarp Plus Editor 単一HTML出力</h1>
 <p>作品が使う機能拡張を検証して同梱し、ネット接続を必要としない1つのHTMLファイルにします。</p>
-<p class="note">生成前に拡張ごとの実行内容を確認します。配布されたHTMLを開く人にも実行許可を確認します。外部API・モデル・画像などの依存資産は自動で同梱できません。</p>
+<p class="note">生成前に拡張ごとの実行内容を確認します。配布されたHTMLを開く人にも実行許可を確認します。外部API・モデル・画像などの依存資産は自動で同梱できません。拡張がそれらを使う場合は、「動作・見た目・通信の設定」で接続先を指定してください。</p>
 <label>作品ファイル（SB3）<input type="file" accept=".sb3,application/x.scratch.sb3" data-testid="plus-package-file"></label>
+<label>出力の形
+<select data-testid="plus-package-format">
+<option value="html">1つのHTMLファイル</option>
+<option value="zip">Webサーバーに置くzip</option>
+</select>
+</label>
+<p class="note" hidden data-testid="plus-package-zip-note">zipは、展開した中身をWebサイトに置いて使います。展開したHTMLを直接開いても動きません。手元で開いてもらう場合は、1つのHTMLファイルを選んでください。</p>
 <label>書き出し時の作品データの格納方式
 <select data-testid="plus-package-storage">
 <option value="standard">SB3 の標準の格納方式</option>
@@ -20,7 +28,7 @@ body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-seri
 </select>
 </label>
 <p class="note" hidden data-testid="plus-package-runtime"></p>
-<details data-testid="plus-package-settings"><summary>動作・見た目の設定</summary>
+<details data-testid="plus-package-settings"><summary>動作・見た目・通信の設定</summary>
 <fieldset>
 <h2>動作</h2>
 <label>ステージの幅<input type="number" name="width" min="1" max="4096" step="1" required></label>
@@ -51,14 +59,17 @@ body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-seri
 <label><input type="color" name="accent">操作ボタンと入力欄の強調</label>
 <h2>アイコン</h2>
 <label>ブラウザーのタブに出る画像<input type="file" accept="image/*" name="icon"></label>
+<h2>通信</h2>
+<label>通信を許可する接続先（1行に1つ）<textarea name="network" rows="3" spellcheck="false" placeholder="https://api.example.com"></textarea></label>
+<p>何も書かなければ、外部とは通信できません。書いた場合は、作品を開く人にも接続先を示して確認します。通信しないことを選ばれても、作品は始まります。</p>
 </fieldset>
-<p>ここで選んだ設定はHTMLだけに入り、作品は変わりません。見た目の設定は、このページを閉じると標準に戻ります。</p>
-<p>クラウド変数、独自のカーソル、独自のCSS・JavaScript、ゲームパッドとマウス固定の追加機能、コンパイラーの設定、変数表示の色、ユーザー名、HTML以外の出力には対応していません。</p>
+<p>ここで選んだ設定はHTMLだけに入り、作品は変わりません。見た目と通信の設定は、このページを閉じると標準に戻ります。</p>
+<p>クラウド変数、独自のカーソル、独自のCSS・JavaScript、ゲームパッドとマウス固定の追加機能、コンパイラーの設定、変数表示の色、ユーザー名、Windows・macOS・Linuxのアプリ出力には対応していません。</p>
 </details>
-<label><input type="checkbox" data-testid="plus-package-resources"> カスタム拡張を含むすべての拡張が、外部API・モデル・画像・音声などを使わないことを確認しました。</label>
+<label><input type="checkbox" data-testid="plus-package-resources"> カスタム拡張を含むすべての拡張が、「通信」で指定した接続先のほかに、外部API・モデル・画像・音声などを使わないことを確認しました。</label>
 <button type="button" disabled data-testid="plus-package-generate">確認してHTMLを生成</button>
 <p role="status" aria-live="polite" data-testid="plus-package-status">Editorから作品を受け取るか、SB3を選んでください。</p>
-<a class="download" hidden data-testid="plus-package-download">生成したHTMLを保存</a>
+<a class="download" hidden data-testid="plus-package-download">生成したファイルを保存</a>
 <p><a href="editor.html">Editorへ戻る</a></p>
 </main>`;
     document.title = 'TurboWarp Plus Editor 単一HTML出力';
@@ -95,11 +106,23 @@ body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-seri
         loading: {progressBar: checked('progressBar'), text: field('loadingText').value.trim(), image: field('loadingImage').files?.[0] ?? null,
             imageMode: field<HTMLSelectElement>('loadingImageMode').value === 'stretch' ? 'stretch' : 'normal'},
         colors: {background: field('background').value, foreground: field('foreground').value, accent: field('accent').value},
-        icon: field('icon').files?.[0] ?? null
+        icon: field('icon').files?.[0] ?? null,
+        network: parseNetworkAddresses(network.value)
     });
+    const network = field<HTMLTextAreaElement>('network');
+    const checkNetwork = () => {
+        network.setCustomValidity('');
+        try {
+            parseNetworkAddresses(network.value);
+        } catch (error) {
+            network.setCustomValidity(`接続先は「https://api.example.com」のように、https:// か wss:// で始まる名前だけを書いてください。パスや「*」は使えません: ${(error as {address?: string}).address}`);
+        }
+    };
+    network.addEventListener('input', () => network.setCustomValidity(''));
     /** Open the settings at a value the browser refuses; true when there is none. */
     const checkSettings = () => {
-        const invalid = [...content.querySelectorAll<HTMLInputElement>('fieldset input')].find(input => !input.checkValidity());
+        checkNetwork();
+        const invalid = [...content.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('fieldset input, fieldset textarea')].find(input => !input.checkValidity());
         if (invalid) {
             content.querySelector<HTMLDetailsElement>('[data-testid="plus-package-settings"]')!.open = true;
             invalid.reportValidity();

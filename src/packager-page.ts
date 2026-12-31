@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createFetchPort, type ResolvedCode, type Manifest} from './index.js';
-import {applyPackagerSettings, customExtensions, findBuiltinConflict, initialRuntimeSettings, packagePlusHTML, packagerPageMessages, pinCustomExtensions, prepareBuiltinPackage, prepareOfflinePackage, type CustomExtensionError} from './packager.js';
+import {applyPackagerSettings, customExtensions, findBuiltinConflict, initialRuntimeSettings, packagePlusHTML, packagePlusZIP, packagerPageMessages, pinCustomExtensions, prepareBuiltinPackage, prepareOfflinePackage, type CustomExtensionError} from './packager.js';
 import {createProjectIO, type ArchiveLimits, type ZipConstructor} from './project-codec.js';
 import {createSessionTrustProvider, type SessionTrustOptions} from './session-trust.js';
 import {createPackagerPageView} from './packager-page-view.js';
@@ -41,6 +41,8 @@ export function mountPackagerPage(options: PackagerPageOptions) {
     const file = document.querySelector<HTMLInputElement>('[data-testid="plus-package-file"]')!;
     const generate = document.querySelector<HTMLButtonElement>('[data-testid="plus-package-generate"]')!;
     const storage = document.querySelector<HTMLSelectElement>('[data-testid="plus-package-storage"]')!;
+    const format = document.querySelector<HTMLSelectElement>('[data-testid="plus-package-format"]')!;
+    const zipNote = document.querySelector<HTMLElement>('[data-testid="plus-package-zip-note"]')!;
     const resources = document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!;
     const download = document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!;
     const runtimeNote = document.querySelector<HTMLElement>('[data-testid="plus-package-runtime"]')!;
@@ -83,6 +85,10 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         download.hidden = true;
         status.textContent = text.settingsChanged;
     };
+    const onFormat = () => {
+        zipNote.hidden = format.value !== 'zip';
+        onSettings();
+    };
     const onFile = async () => {
         const selected = file.files?.[0];
         if (!selected || pending) return;
@@ -117,6 +123,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         pending = true;
         generate.disabled = true;
         storage.disabled = true;
+        format.disabled = true;
         download.hidden = true;
         try {
             await runtimeReady;
@@ -127,6 +134,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         } finally {
             pending = false;
             storage.disabled = false;
+            format.disabled = false;
             content.settings.disabled = false;
             generate.disabled = false;
         }
@@ -183,17 +191,20 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             packager.options.app.windowTitle = title;
             const settings = content.readSettings();
             applyPackagerSettings(packager, settings);
-            const result = await packagePlusHTML(packager, {...compiled, projectBytes},
-                {runtimeBundle, scaffoldingAssets: bundledAssets, trustedDigests, embeddedProjectData,
-                    runtime: {settings: settings.runtime, stageManaged},
-                    archiveOptions: extensionProjectArchiveOptions});
+            const zipped = format.value === 'zip';
+            const packaged = {...compiled, projectBytes};
+            const packageOptions = {runtimeBundle, scaffoldingAssets: bundledAssets, trustedDigests, embeddedProjectData,
+                runtime: {settings: settings.runtime, stageManaged}, network: settings.network,
+                archiveOptions: extensionProjectArchiveOptions};
+            const result = zipped ? await packagePlusZIP(packager, packaged, {...packageOptions, zip: JSZip}) :
+                await packagePlusHTML(packager, packaged, packageOptions);
             if (disposed) return;
             if (currentURL) URL.revokeObjectURL(currentURL);
-            currentURL = URL.createObjectURL(new Blob([result.data], {type: 'text/html'}));
+            currentURL = URL.createObjectURL(new Blob([result.data], {type: result.type}));
             download.href = currentURL;
-            download.download = `${title}.html`;
+            download.download = `${title}.${zipped ? 'zip' : 'html'}`;
             download.hidden = false;
-            status.textContent = text.generated(trustedDigests.length === compiled.manifest.extensions.length);
+            status.textContent = `${zipped ? text.zipGenerated : ''}${text.generated(trustedDigests.length === compiled.manifest.extensions.length)}`;
         } catch (caught) {
             const error = caught as Error & {code?: string};
             status.textContent = error.code === 'CUSTOM_EXTENSION_UNAVAILABLE' ?
@@ -208,6 +219,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
     window.addEventListener('message', onMessage);
     generate.addEventListener('click', onGenerate);
     storage.addEventListener('change', onSettings);
+    format.addEventListener('change', onFormat);
     content.settings.addEventListener('input', onSettings);
     const dispose = () => {
         disposed = true;

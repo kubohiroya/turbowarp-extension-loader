@@ -31,7 +31,7 @@ export function packagerPageMessages(locale: string | undefined) {
             `${fromEditor ? 'エディターの現在の設定' : '作品の設定'}: ${runtimeList(runtime, stageManaged, {size: 'ステージの大きさ',
                 managed: 'ステージの大きさは作品の「ステージ」の設定に従う', framerate: 'フレームレート', turbo: 'ターボモード',
                 interpolation: '動きの補間', hq: '高品質ペン', clones: 'クローンの上限', unlimited: 'なし',
-                fencing: 'ステージ外への移動を許可', limits: 'その他の制限を解除'}).join('、')}。このままHTMLに入れます。「動作・見た目の設定」で変えられます。`,
+                fencing: 'ステージ外への移動を許可', limits: 'その他の制限を解除'}).join('、')}。このままHTMLに入れます。「動作・見た目・通信の設定」で変えられます。`,
         settingsChanged: '設定を変えました。HTMLに反映するには、もう一度生成してください。',
         noManifest: 'Plus Manifestがありません。通常の作品には標準Packagerを使用してください。',
         customUnavailable: (error: CustomFailure) =>
@@ -41,6 +41,7 @@ export function packagerPageMessages(locale: string | undefined) {
         generated: (allTrusted: boolean) => allTrusted ?
             'HTMLを生成しました。拡張はすべてカタログに載っているので、このHTMLを開いても許可の確認は出ません。' :
             'HTMLを生成しました。カタログにない拡張があるので、このHTMLを開くたびに、その拡張を許可するか確認します。',
+        zipGenerated: 'zipを生成しました。展開した中身をWebサイトに置いてください。',
         refused: (error: Failure) => `生成を拒否しました: ${reason(error)}`,
         handoffFailed: (error: Failure) => `Plus HTML出力を開始できませんでした: ${error.message}`
     } : {
@@ -62,6 +63,7 @@ export function packagerPageMessages(locale: string | undefined) {
         generated: (allTrusted: boolean) => allTrusted ?
             'Generated the HTML. Every extension is in the catalog, so opening it asks for no permission.' :
             'Generated the HTML. Some extensions are not in the catalog, so opening it asks each time whether to allow them.',
+        zipGenerated: 'Generated the ZIP. Put its extracted files on a website.',
         refused: (error: Failure) => `Refused to generate: ${reason(error)}`,
         handoffFailed: (error: Failure) => `Could not start the Plus HTML export: ${error.message}`
     };
