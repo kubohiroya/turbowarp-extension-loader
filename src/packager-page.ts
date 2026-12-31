@@ -204,7 +204,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             download.href = currentURL;
             download.download = `${title}.${zipped ? 'zip' : 'html'}`;
             download.hidden = false;
-            status.textContent = `${zipped ? text.zipGenerated : ''}${text.generated(trustedDigests.length === compiled.manifest.extensions.length)}`;
+            status.textContent = text.generated(trustedDigests.length === compiled.manifest.extensions.length, zipped);
         } catch (caught) {
             const error = caught as Error & {code?: string};
             status.textContent = error.code === 'CUSTOM_EXTENSION_UNAVAILABLE' ?

@@ -11,7 +11,7 @@ body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-seri
     const content = document.createElement('div');
     content.innerHTML = `<main>
 <h1>TurboWarp Plus Editor 単一HTML出力</h1>
-<p>作品が使う機能拡張を検証して同梱し、ネット接続を必要としない1つのHTMLファイルにします。</p>
+<p>作品が使う機能拡張を検証して同梱し、1つのHTMLファイルか、Webサーバーに置くzipにします。</p>
 <p class="note">生成前に拡張ごとの実行内容を確認します。配布されたHTMLを開く人にも実行許可を確認します。外部API・モデル・画像などの依存資産は自動で同梱できません。拡張がそれらを使う場合は、「動作・見た目・通信の設定」で接続先を指定してください。</p>
 <label>作品ファイル（SB3）<input type="file" accept=".sb3,application/x.scratch.sb3" data-testid="plus-package-file"></label>
 <label>出力の形
@@ -63,11 +63,11 @@ body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.6 system-ui,sans-seri
 <label>通信を許可する接続先（1行に1つ）<textarea name="network" rows="3" spellcheck="false" placeholder="https://api.example.com"></textarea></label>
 <p>何も書かなければ、外部とは通信できません。書いた場合は、作品を開く人にも接続先を示して確認します。通信しないことを選ばれても、作品は始まります。</p>
 </fieldset>
-<p>ここで選んだ設定はHTMLだけに入り、作品は変わりません。見た目と通信の設定は、このページを閉じると標準に戻ります。</p>
+<p>ここで選んだ設定は書き出すファイルだけに入り、作品は変わりません。見た目と通信の設定は、このページを閉じると標準に戻ります。</p>
 <p>クラウド変数、独自のカーソル、独自のCSS・JavaScript、ゲームパッドとマウス固定の追加機能、コンパイラーの設定、変数表示の色、ユーザー名、Windows・macOS・Linuxのアプリ出力には対応していません。</p>
 </details>
 <label><input type="checkbox" data-testid="plus-package-resources"> カスタム拡張を含むすべての拡張が、「通信」で指定した接続先のほかに、外部API・モデル・画像・音声などを使わないことを確認しました。</label>
-<button type="button" disabled data-testid="plus-package-generate">確認してHTMLを生成</button>
+<button type="button" disabled data-testid="plus-package-generate">確認して生成</button>
 <p role="status" aria-live="polite" data-testid="plus-package-status">Editorから作品を受け取るか、SB3を選んでください。</p>
 <a class="download" hidden data-testid="plus-package-download">生成したファイルを保存</a>
 <p><a href="editor.html">Editorへ戻る</a></p>
