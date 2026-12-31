@@ -217,7 +217,9 @@ export function restrictOfflineHTML(html: string): string {
     // Multiple CSP policies intersect: the Packager's permissive CSP cannot loosen this one.
     return html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}\n<meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }
+import {runtimeSettingsScript, type RuntimeSettings} from './packager-settings.js';
 export {packagerPageMessages} from './packager-messages.js';
+export {applyPackagerSettings, defaultPackagerSettings, editorRuntimeSettings, initialRuntimeSettings, type PackagerSettings, type RuntimeSettings} from './packager-settings.js';
 export {customExtensions, pinCustomExtensions, type CustomExtensionError, type PinCustomExtensionsOptions} from './custom-extensions.js';
 export {findBuiltinConflict, usesBuiltinExtensions, type BuiltinConflict} from './builtin-extensions.js';
 
@@ -231,6 +233,8 @@ export interface PlusPackagerOptions {
     /** SHA-256 digests of packaged extensions the recipient runs without approval. */
     trustedDigests?: string[];
     embeddedProjectData?: boolean;
+    /** How the VM runs the project, over what the project carries; see `initialRuntimeSettings`. */
+    runtime?: {settings: RuntimeSettings; stageManaged: boolean};
     /** The archive limits the recipient's Loader applies; they travel with the HTML. */
     archiveOptions: Record<string, number>;
 }
@@ -257,7 +261,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
  * The bootstrap is supplied by the trusted build, never by project metadata.
  */
 export function configurePlusPackager(packager: any, prepared: any, {
-    runtimeBundle, locale = 'ja', scaffoldingAssets, trustedDigests = [], embeddedProjectData = false, archiveOptions
+    runtimeBundle, locale = 'ja', scaffoldingAssets, trustedDigests = [], embeddedProjectData = false, runtime, archiveOptions
 }: PlusPackagerOptions) {
     if (!prepared?.offline || !(prepared.projectBytes instanceof Uint8Array) ||
         !prepared.manifest || !packager?.options || typeof packager.package !== 'function') {
@@ -315,7 +319,11 @@ ${script}
     const originalLoad = vm.loadProject;
     vm.loadProject = function(...args) {
         if (!ready) return Promise.reject(new Error('Plus runtime bootstrap did not complete'));
-        return originalLoad.apply(this, args);
+        const loaded = originalLoad.apply(this, args);${runtime ? `
+        return loaded.then(result => {${runtimeSettingsScript(runtime.settings, runtime.stageManaged)}
+        return result;
+        });` : `
+        return loaded;`}
     };
     const runtime = globalThis.TurboWarpPlusExtensionHost;
     if (!runtime || typeof runtime.installPlusExtensionHost !== 'function') {

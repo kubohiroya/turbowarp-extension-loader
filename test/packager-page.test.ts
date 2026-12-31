@@ -18,8 +18,8 @@ const waitFor=async (done: ()=>boolean, describe: ()=>string, timeoutMs=15_000)=
 function fixture(builtinExtensions?: string[], host: {fetch?: typeof fetch; trusted?: boolean; requestApproval?: Parameters<typeof mountPackagerPage>[0]['ui']['requestApproval']}={}) {
     const dom=new JSDOM('',{url:'https://editor.test/plus-packager.html'});
     const view=dom.window;view.fetch=host.fetch ?? fetch;
-    let created=0;const revoked:string[]=[];
-    view.URL.createObjectURL=()=>`blob:generated-${++created}`;
+    let created=0;const revoked:string[]=[];const blobs:Blob[]=[];
+    view.URL.createObjectURL=blob=>{blobs.push(blob as Blob);return `blob:generated-${++created}`;};
     view.URL.revokeObjectURL=url=>{revoked.push(url);};
     const opener={postMessage(){}};Object.defineProperty(view,'opener',{value:opener});
     const page=mountPackagerPage({document:view.document,editorURL:'editor.html',zip:Zip,archiveOptions:{},
@@ -29,7 +29,7 @@ function fixture(builtinExtensions?: string[], host: {fetch?: typeof fetch; trus
         embedProjectData:async bytes=>bytes,withBusy:async operation=>operation(),withoutBusy:async operation=>operation(),builtinExtensions});
     const send=(bytes: ArrayBuffer, changes: MessageEventInit = {})=>view.dispatchEvent(new view.MessageEvent('message',{origin:view.location.origin,source:opener as unknown as Window,
         data:{twPlusPackage:{type:'project',bytes,name:'Project.sb3'}},...changes}));
-    return {dom,view,page,send,revoked,created:()=>created,button:()=>view.document.querySelector<HTMLButtonElement>('[data-testid="plus-package-generate"]')!};
+    return {dom,view,page,send,revoked,blobs,created:()=>created,button:()=>view.document.querySelector<HTMLButtonElement>('[data-testid="plus-package-generate"]')!};
 }
 test('the package creates the form and ignores project messages from other origins or windows', t=>{
     const f=fixture();t.after(()=>f.dom.window.close());
@@ -131,4 +131,34 @@ test('a mix of built-in and custom extensions is packaged after the custom code 
     const missing=await run(async()=>new Response('',{status:404}));
     assert.deepEqual([missing.created,missing.asked],[0,[]]);
     assert.match(missing.status,/カスタム拡張「x」.*https:\/\/example\.test\/x\.js.*404/);
+});
+
+test('the editor\'s settings fill the form, and what the author chooses goes into the HTML only', async t => {
+    const f=fixture(['twplusactorstate']);t.after(()=>f.dom.window.close());
+    const zip=new Zip();
+    zip.file('project.json',JSON.stringify({targets:[{isStage:true,name:'Stage',variables:{},lists:{},broadcasts:{},blocks:{},costumes:[],sounds:[],
+        comments:{c:{text:'x\n{"framerate":60} // _twconfig_'}},currentCostume:0,volume:100,layerOrder:0,tempo:60,videoTransparency:50,
+        videoState:'on',textToSpeechLanguage:null}],monitors:[],extensions:['twplusactorstate'],meta:{semver:'3.0.0',vm:'2.0.0',agent:'fixture'}}));
+    const bytes=await zip.generateAsync({type:'arraybuffer'});
+    const field=(name: string)=>f.view.document.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+    const find=(id: string)=>f.view.document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    f.send(bytes,{data:{twPlusPackage:{type:'project',bytes,name:'P.sb3',runtime:{width:640,height:400,framerate:24,turbo:true}}}});
+    await waitFor(()=>!find('plus-package-runtime').hidden,()=>'no settings');
+    assert.match(find('plus-package-runtime').textContent!,/エディターの現在の設定: ステージの大きさ 640×400、フレームレート 24、ターボモード/);
+    assert.deepEqual([field('width').value,field('framerate').value,field('turbo').checked],['640','24',true]);
+    (find('plus-package-resources') as HTMLInputElement).checked=true;
+    // A value the browser refuses stops the generation at the field.
+    field('width').value='';f.button().click();await tick();
+    assert.deepEqual([f.created(),f.view.document.querySelector('details')!.open],[0,true]);
+    field('width').value='600';field('greenFlag').checked=true;field('background').value='#112233';
+    f.button().click();
+    await waitFor(()=>!find('plus-package-download').hidden,()=>f.view.document.querySelector('[role="status"]')!.textContent!);
+    const html=await f.blobs[0]!.text();
+    assert.match(html,/vm\.setFramerate\(24\);/);
+    assert.match(html,/return loaded\.then\(result => \{[\s\S]*vm\.setTurboMode\(true\);[\s\S]*vm\.setStageSize\(600, 400\);/);
+    assert.match(html,/background-color: #112233/);assert.match(html,/green-flag-button/);
+    // The link would still save the HTML made before the change.
+    field('stopAll').dispatchEvent(new f.view.Event('input',{bubbles:true}));
+    assert.equal(find('plus-package-download').hidden,true);
+    assert.match(f.view.document.querySelector('[role="status"]')!.textContent!,/もう一度生成/);
 });

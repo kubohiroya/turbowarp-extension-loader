@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createFetchPort, type ResolvedCode, type Manifest} from './index.js';
-import {customExtensions, findBuiltinConflict, packagePlusHTML, packagerPageMessages, pinCustomExtensions, prepareBuiltinPackage, prepareOfflinePackage, type CustomExtensionError} from './packager.js';
+import {applyPackagerSettings, customExtensions, findBuiltinConflict, initialRuntimeSettings, packagePlusHTML, packagerPageMessages, pinCustomExtensions, prepareBuiltinPackage, prepareOfflinePackage, type CustomExtensionError} from './packager.js';
 import {createProjectIO, type ArchiveLimits, type ZipConstructor} from './project-codec.js';
 import {createSessionTrustProvider, type SessionTrustOptions} from './session-trust.js';
 import {createPackagerPageView} from './packager-page-view.js';
@@ -43,13 +43,17 @@ export function mountPackagerPage(options: PackagerPageOptions) {
     const storage = document.querySelector<HTMLSelectElement>('[data-testid="plus-package-storage"]')!;
     const resources = document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!;
     const download = document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!;
+    const runtimeNote = document.querySelector<HTMLElement>('[data-testid="plus-package-runtime"]')!;
     let input: unknown;
     /** The custom extensions the editor ran in the sandbox; a file does not say. */
     let sandboxedExtensions = new Set<unknown>();
     let title = 'TurboWarp Plus';
+    let stageManaged = false;
+    /** Settles once the settings of the received project are in the form. */
+    let runtimeReady = Promise.resolve();
     let currentURL: string | undefined;
     let pending = false;
-    const setInput = (bytes: unknown, name: unknown, sandboxed: unknown = []) => {
+    const setInput = (bytes: unknown, name: unknown, sandboxed: unknown = [], editorRuntime?: unknown) => {
         if (pending || disposed) return;
         input = bytes;
         sandboxedExtensions = new Set(Array.isArray(sandboxed) ? sandboxed : []);
@@ -57,6 +61,27 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         status.textContent = text.selected(title);
         generate.disabled = false;
         download.hidden = true;
+        runtimeReady = showRuntimeSettings(bytes, editorRuntime);
+    };
+    const showRuntimeSettings = async (bytes: unknown, editorRuntime: unknown) => {
+        runtimeNote.hidden = true;
+        let project: unknown;
+        try {
+            project = (await createProjectIO({zip: JSZip, ...extensionProjectArchiveOptions}).prepare(bytes, {shareArchive: true})).originalArchive?.project;
+        } catch { /* generation reports a project it cannot read */ }
+        if (disposed || input !== bytes) return;
+        const initial = initialRuntimeSettings(project, editorRuntime);
+        stageManaged = initial.stageManaged;
+        content.setRuntime(initial.runtime, stageManaged);
+        if (!project) return;
+        runtimeNote.textContent = text.runtimeSettings(initial.runtime, stageManaged, Boolean(editorRuntime));
+        runtimeNote.hidden = false;
+    };
+    const onSettings = () => {
+        if (download.hidden) return;
+        // The link still holds the HTML made with the earlier settings.
+        download.hidden = true;
+        status.textContent = text.settingsChanged;
     };
     const onFile = async () => {
         const selected = file.files?.[0];
@@ -71,6 +96,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             const error = caught as Error & {code?: string};
             if (disposed || file.files?.[0] !== selected) return;
             input = null;
+            runtimeNote.hidden = true;
             status.textContent = text.readFailed(error);
         }
     };
@@ -78,7 +104,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         if (event.origin !== location.origin || event.source !== window.opener) return;
         const data = event.data && event.data.twPlusPackage;
         if (!data || data.type !== 'project' || !(data.bytes instanceof ArrayBuffer)) return;
-        setInput(new Uint8Array(data.bytes), data.name, data.sandboxed);
+        setInput(new Uint8Array(data.bytes), data.name, data.sandboxed, data.runtime);
     };
     if (window.opener) window.opener.postMessage({twPlusPackage: {type: 'ready'}}, location.origin);
 
@@ -93,10 +119,15 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         storage.disabled = true;
         download.hidden = true;
         try {
+            await runtimeReady;
+            // Checked while enabled: a disabled field is never invalid.
+            if (disposed || !content.checkSettings()) return;
+            content.settings.disabled = true;
             await withWaitCursor([document], () => generateHTML(input));
         } finally {
             pending = false;
             storage.disabled = false;
+            content.settings.disabled = false;
             generate.disabled = false;
         }
     };
@@ -150,8 +181,11 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             const trustedDigests = await plusTrustedExtensions.listDigests(compiled.manifest);
             const packager = options.createPackager();
             packager.options.app.windowTitle = title;
+            const settings = content.readSettings();
+            applyPackagerSettings(packager, settings);
             const result = await packagePlusHTML(packager, {...compiled, projectBytes},
                 {runtimeBundle, scaffoldingAssets: bundledAssets, trustedDigests, embeddedProjectData,
+                    runtime: {settings: settings.runtime, stageManaged},
                     archiveOptions: extensionProjectArchiveOptions});
             if (disposed) return;
             if (currentURL) URL.revokeObjectURL(currentURL);
@@ -173,6 +207,8 @@ export function mountPackagerPage(options: PackagerPageOptions) {
     file.addEventListener('change', onFile);
     window.addEventListener('message', onMessage);
     generate.addEventListener('click', onGenerate);
+    storage.addEventListener('change', onSettings);
+    content.settings.addEventListener('input', onSettings);
     const dispose = () => {
         disposed = true;
         file.removeEventListener('change', onFile);
