@@ -25,6 +25,8 @@ export interface PackagerSettings {
     /** `#rrggbb` each. */
     colors: {background: string; foreground: string; accent: string};
     icon: Blob | null;
+    /** Origins the output may reach; see `parseNetworkAddresses`. */
+    network: string[];
 }
 
 /** The standard Packager's defaults. */
@@ -35,7 +37,8 @@ export const defaultPackagerSettings = (): PackagerSettings => ({
     controls: {greenFlag: false, stopAll: false, pause: false, fullscreen: false},
     loading: {progressBar: true, text: '', image: null, imageMode: 'normal'},
     colors: {background: '#000000', foreground: '#ffffff', accent: '#ff4c4c'},
-    icon: null
+    icon: null,
+    network: []
 });
 
 const refuse = (message: string): never => {throw Object.assign(new Error(message), {code: 'INVALID_PACKAGE_SETTINGS'});};

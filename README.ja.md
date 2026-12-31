@@ -451,6 +451,8 @@ Editor 独自実装の移管元とライセンス確認は [EDITOR-MIGRATION.md]
 
 単一HTML出力ページでは、動作（ステージの大きさ、フレームレートなど）と見た目（ボタン、読み込み画面、色、アイコン）を選べます（0.21.0）。動作の設定はエディターの現在の値から始まり、HTMLだけに入ります。作品には書き込みません。一覧は [docs/packager.md](docs/packager.md) にあります。
 
+出力は、1つのHTMLか、Webサーバーに置く zip から選べます。作者が指定した接続先だけ通信を許可でき、開く人にも確認します（0.22.0）。詳しくは [docs/packager.md](docs/packager.md) にあります。
+
 ### HTML出力とカタログ信頼（0.16.3）
 
 `./packager-page・./packager-handoff・./catalog-trust` が画面のDOM/CSS/文言、入力・生成・ダウンロードURL、同一origin/sourceの一回限り転送、カタログのキャッシュとダイジェスト照合を担当します。配布元の値とnativeコールバックを渡して使用します。由来・依存順・切り戻しは [移管記録](EDITOR-MIGRATION.md) を参照してください。

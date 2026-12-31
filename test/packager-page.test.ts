@@ -162,3 +162,30 @@ test('the editor\'s settings fill the form, and what the author chooses goes int
     assert.equal(find('plus-package-download').hidden,true);
     assert.match(f.view.document.querySelector('[role="status"]')!.textContent!,/もう一度生成/);
 });
+
+test('the page makes a ZIP on request, and stops at an address it cannot allow', async t => {
+    const f=fixture(['twplusactorstate']);t.after(()=>f.dom.window.close());
+    const zip=new Zip();
+    zip.file('project.json',JSON.stringify({targets:[{isStage:true,name:'Stage',variables:{},lists:{},broadcasts:{},blocks:{},costumes:[],sounds:[],
+        comments:{},currentCostume:0,volume:100,layerOrder:0,tempo:60,videoTransparency:50,videoState:'on',textToSpeechLanguage:null}],
+        monitors:[],extensions:['twplusactorstate'],meta:{semver:'3.0.0',vm:'2.0.0',agent:'fixture'}}));
+    const find=<T extends HTMLElement>(id: string)=>f.view.document.querySelector<T>(`[data-testid="${id}"]`)!;
+    f.send(await zip.generateAsync({type:'arraybuffer'}));
+    find<HTMLInputElement>('plus-package-resources').checked=true;
+    const format=find<HTMLSelectElement>('plus-package-format');
+    assert.equal(find('plus-package-zip-note').hidden,true);
+    format.value='zip';format.dispatchEvent(new f.view.Event('change'));
+    assert.equal(find('plus-package-zip-note').hidden,false);
+    const network=f.view.document.querySelector<HTMLTextAreaElement>('[name="network"]')!;
+    network.value='https://api.example.com/v1';f.button().click();await tick();
+    assert.equal(f.created(),0);
+    assert.match(network.validationMessage,/https:\/\/api\.example\.com\/v1/);
+    network.value='https://api.example.com';network.dispatchEvent(new f.view.Event('input',{bubbles:true}));
+    f.button().click();
+    const status=()=>f.view.document.querySelector('[role="status"]')!.textContent!;
+    await waitFor(()=>!find('plus-package-download').hidden,status);
+    assert.equal(find<HTMLAnchorElement>('plus-package-download').download,'Project.zip');
+    assert.match(status(),/Webサイトに置いて/);
+    const packed=await Zip.loadAsync(new Uint8Array(await f.blobs[0]!.arrayBuffer()));
+    assert.match(await packed.file('index.html')!.async('string'),/connect-src 'self' https:\/\/api\.example\.com;/);
+});
