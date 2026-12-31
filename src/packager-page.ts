@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createFetchPort, type ResolvedCode, type Manifest} from './index.js';
-import {findBuiltinConflict, packagePlusHTML, packagerPageMessages, prepareBuiltinPackage, prepareOfflinePackage} from './packager.js';
+import {customExtensions, findBuiltinConflict, packagePlusHTML, packagerPageMessages, pinCustomExtensions, prepareBuiltinPackage, prepareOfflinePackage, type CustomExtensionError} from './packager.js';
 import {createProjectIO, type ArchiveLimits, type ZipConstructor} from './project-codec.js';
 import {createSessionTrustProvider, type SessionTrustOptions} from './session-trust.js';
 import {createPackagerPageView} from './packager-page-view.js';
@@ -44,29 +44,19 @@ export function mountPackagerPage(options: PackagerPageOptions) {
     const resources = document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!;
     const download = document.querySelector<HTMLAnchorElement>('[data-testid="plus-package-download"]')!;
     let input: unknown;
+    /** The custom extensions the editor ran in the sandbox; a file does not say. */
+    let sandboxedExtensions = new Set<unknown>();
     let title = 'TurboWarp Plus';
     let currentURL: string | undefined;
     let pending = false;
-    const setInput = (bytes: unknown, name: unknown) => {
+    const setInput = (bytes: unknown, name: unknown, sandboxed: unknown = []) => {
         if (pending || disposed) return;
         input = bytes;
+        sandboxedExtensions = new Set(Array.isArray(sandboxed) ? sandboxed : []);
         title = String(name || 'TurboWarp Plus').replace(/\.sb3$/i, '');
         status.textContent = text.selected(title);
         generate.disabled = false;
         download.hidden = true;
-        void explainConflict(bytes);
-    };
-    // Says at once that a project cannot be exported. What cannot be read is reported when generating.
-    const explainConflict = async (bytes: unknown) => {
-        if (!options.builtinExtensions?.length) return;
-        try {
-            const prepared = await createProjectIO({zip: JSZip, ...extensionProjectArchiveOptions}).prepare(bytes, {shareArchive: true});
-            const conflict = findBuiltinConflict(prepared.originalArchive?.project, options.builtinExtensions);
-            if (!conflict || disposed || input !== bytes) return;
-            input = null;
-            status.textContent = text.builtinConflict(conflict);
-            generate.disabled = true;
-        } catch { /* Reported by generateHTML. */ }
     };
     const onFile = async () => {
         const selected = file.files?.[0];
@@ -88,7 +78,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         if (event.origin !== location.origin || event.source !== window.opener) return;
         const data = event.data && event.data.twPlusPackage;
         if (!data || data.type !== 'project' || !(data.bytes instanceof ArrayBuffer)) return;
-        setInput(new Uint8Array(data.bytes), data.name);
+        setInput(new Uint8Array(data.bytes), data.name, data.sandboxed);
     };
     if (window.opener) window.opener.postMessage({twPlusPackage: {type: 'ready'}}, location.origin);
 
@@ -98,22 +88,20 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             status.textContent = text.chooseProject;
             return;
         }
-        // The check made on receipt may drop the input meanwhile.
-        const project = input;
         pending = true;
         generate.disabled = true;
         storage.disabled = true;
         download.hidden = true;
         try {
-            await withWaitCursor([document], () => generateHTML(project));
+            await withWaitCursor([document], () => generateHTML(input));
         } finally {
             pending = false;
             storage.disabled = false;
-            generate.disabled = !input;
+            generate.disabled = false;
         }
     };
 
-    async function generateHTML(project: unknown) {
+    async function generateHTML(received: unknown) {
         // What the host's catalog lists is trusted like TurboWarp's official gallery, as in the Editor.
         const trusted = plusTrustedExtensions.catalog;
         const trustProvider = createSessionTrustProvider({requestApproval: async (code, options) =>
@@ -122,18 +110,8 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         try {
             status.textContent = text.verifying;
             const io = createProjectIO({zip: JSZip, ...extensionProjectArchiveOptions});
-            const prepared = await io.prepare(project, {shareArchive: true});
-            // The button may be pressed before the check made on receipt has finished.
-            const conflict = findBuiltinConflict(prepared.originalArchive?.project, options.builtinExtensions ?? []);
-            if (conflict) {
-                status.textContent = text.builtinConflict(conflict);
-                input = null;
-                return;
-            }
-            const builtin = prepared.manifest ? null : await prepareBuiltinPackage(project, {zip: JSZip,
-                archiveOptions: extensionProjectArchiveOptions, builtinExtensions: options.builtinExtensions ?? []});
-            if (!prepared.manifest && !builtin) throw new Error(text.noManifest);
-            const resourceDependencies = Object.fromEntries((prepared.manifest?.extensions ?? []).map(spec => [spec.id, [] as never[]]));
+            let project = received;
+            let prepared = await io.prepare(project, {shareArchive: true});
             // A transient failure is retried for a few seconds; say so instead of looking stuck. How
             // many attempts there are in all comes from the Loader, so this page does not have to know
             // the retry settings to say "2 of 3".
@@ -147,6 +125,20 @@ export function mountPackagerPage(options: PackagerPageOptions) {
                     message: url
                 });
             };
+            // Neither Packager starts a mix of Plus and custom extensions as it is saved, so the copy
+            // that goes into the HTML carries the custom ones as Plus extensions. A project of custom
+            // extensions alone is the standard Packager's.
+            const original = prepared.originalArchive?.project;
+            if (customExtensions(original).length && (prepared.manifest || findBuiltinConflict(original, options.builtinExtensions ?? []))) {
+                project = await pinCustomExtensions(project, {zip: JSZip, archiveOptions: extensionProjectArchiveOptions,
+                    fetchImpl: window.fetch.bind(window), onRetry,
+                    execution: id => sandboxedExtensions.has(id) ? 'sandboxed' : 'unsandboxed'});
+                prepared = await io.prepare(project, {shareArchive: true});
+            }
+            const builtin = prepared.manifest ? null : await prepareBuiltinPackage(project, {zip: JSZip,
+                archiveOptions: extensionProjectArchiveOptions, builtinExtensions: options.builtinExtensions ?? []});
+            if (!prepared.manifest && !builtin) throw new Error(text.noManifest);
+            const resourceDependencies = Object.fromEntries((prepared.manifest?.extensions ?? []).map(spec => [spec.id, [] as never[]]));
             // A project of built-ins has no extension source to fetch: its bytes go into the HTML as they are.
             const compiled = builtin ?? await prepareOfflinePackage(project, {
                 fetcher: createFetchPort(window.fetch.bind(window), {onRetry}), trustProvider, diagnostics: ui.diagnostics
@@ -170,7 +162,8 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             status.textContent = text.generated(trustedDigests.length === compiled.manifest.extensions.length);
         } catch (caught) {
             const error = caught as Error & {code?: string};
-            status.textContent = text.refused(error);
+            status.textContent = error.code === 'CUSTOM_EXTENSION_UNAVAILABLE' ?
+                text.customUnavailable(error as CustomExtensionError) : text.refused(error);
             ui.diagnostics({type: 'error', code: error.code, message: error.message});
         } finally {
             trustProvider.revokeAll();

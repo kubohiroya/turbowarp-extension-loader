@@ -16,11 +16,17 @@ export interface PackagerHandoffOptions<VM> {
 }
 export type PackageWindow = {closed?: boolean; location: {href: string}; close(): void;
     postMessage(message: unknown, origin: string, transfer: Transferable[]): void};
+/** The IDs of the extensions this VM runs in the sandbox, which the saved project does not record. */
+const sandboxedExtensions = (vm: unknown): string[] => {
+    const loaded = (vm as {extensionManager?: {_loadedExtensions?: unknown}} | null | undefined)?.extensionManager?._loadedExtensions;
+    return loaded instanceof Map ? [...loaded].filter(([, service]) => typeof service === 'string' && service.startsWith('extension.'))
+        .map(([id]) => String(id)) : [];
+};
 export const createProjectPackager = <VM>({enabled, readProject, page, origin, serialize, withBusy, reportError, zip, archiveOptions,
     builtinExtensions = []}: PackagerHandoffOptions<VM>) => {
     if (!enabled) return null;
-    // A project with a manifest is ours, and so is one that uses only extensions the host's runtime has.
-    // One whose blocks use both those and a custom extension starts in neither Packager; our page says why.
+    // A project with a manifest is ours, and so is one that uses extensions the host's runtime has,
+    // with or without custom extensions: the standard Packager's HTML would not start.
     readProject ??= async buffer => {
         const prepared = await createProjectIO({zip, ...archiveOptions}).prepare(buffer, {shareArchive: builtinExtensions.length > 0});
         const project = prepared.originalArchive?.project;
@@ -29,7 +35,7 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
     };
     // The window being handed to, the bytes it has not asked for yet, and how to name them. The
     // name is read when the page asks, so it is the project's title at that moment.
-    let pending: {window: PackageWindow; buffer: ArrayBuffer | null; name(): string} | null = null;
+    let pending: {window: PackageWindow; buffer: ArrayBuffer | null; name(): string; sandboxed: string[]} | null = null;
     return Object.freeze({
         /**
          * Take over a window the editor opened for the Packager button.
@@ -45,12 +51,13 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
                 await withBusy(async () => {
                     if (popup.closed) return;
                     const buffer = await serialize(vm);
+                    const sandboxed = sandboxedExtensions(vm);
                     if (popup.closed) return;
                     if (!await readProject(buffer)) {
                         popup.location.href = fallbackURL;
                         return;
                     }
-                    pending = {window: popup, buffer, name};
+                    pending = {window: popup, buffer, name, sandboxed};
                     popup.location.href = page();
                 });
             } catch (error) {
@@ -64,12 +71,12 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
          * @param {object} context `source`, `buffer`, `name()` and `cancelImport()` from the GUI.
          * @returns {Promise<boolean>} True when this window was taken over.
          */
-        async claim ({source, buffer, name, cancelImport}: {source: PackageWindow; buffer: ArrayBuffer; name(): string; cancelImport(): void}) {
+        async claim ({source, buffer, name, cancelImport, vm}: {vm?: VM; source: PackageWindow; buffer: ArrayBuffer; name(): string; cancelImport(): void}) {
             if (!await withBusy(() => readProject(buffer))) return false;
             // Tell the upstream Packager first: it is showing a loading screen for an import that
             // is not going to arrive.
             cancelImport();
-            pending = {window: source, buffer, name};
+            pending = {window: source, buffer, name, sandboxed: sandboxedExtensions(vm)};
             source.location.href = page();
             return true;
         },
@@ -82,10 +89,11 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
             const message = event.data && event.data.twPlusPackage;
             if (event.origin !== origin() || !pending || event.source !== pending.window) return false;
             if (!message || message.type !== 'ready' || !pending.buffer) return false;
-            const {buffer, name} = pending;
+            const {buffer, name, sandboxed} = pending;
             // The bytes are transferred, so they are no longer ours to send again.
             pending = {...pending, buffer: null};
-            pending.window.postMessage({twPlusPackage: {type: 'project', bytes: buffer, name: name()}},
+            pending.window.postMessage({twPlusPackage: {type: 'project', bytes: buffer, name: name(),
+                ...sandboxed.length && {sandboxed}}},
                 origin(), [buffer]);
             return true;
         }
@@ -101,7 +109,7 @@ export function connectProjectPackager<VM>(packager: ReturnType<typeof createPro
     return {
         open: (popup: PackageWindow, fallbackURL: string) => packager.open({popup, fallbackURL, vm: getVM(), name}),
         claim: (source: PackageWindow, buffer: ArrayBuffer, cancelImport: () => void) =>
-            packager.claim({source, buffer, cancelImport, name}),
+            packager.claim({source, buffer, cancelImport, name, vm: getVM()}),
         handleMessage: (event: Parameters<typeof packager.handleMessage>[0]) => packager.handleMessage(event)
     };
 }
