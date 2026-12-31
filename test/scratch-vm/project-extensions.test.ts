@@ -123,3 +123,52 @@ test('the VM counts detached blocks and visible monitors but never a palette ent
     assert.deepEqual(ids(false), ['pen', 'music']);
     await dispose();
 });
+
+test('a legacy project keeps live data for manifest providers without adding unused extensions', async () => {
+    const {vm, native, loaded, globalData, localData, dispose} = setup();
+    const definitions = [{kind: 'symbol', id: 'go', use: 'event', scope: 'global'},
+        {kind: 'constant', id: 'number', value: '005', future: {unit: 'tag'}}];
+    const project = {targets: [{}], turboWarpPlus: {schemaVersion: 1, extensions: [spec('stored'), spec('used')]}};
+    const zip = new Zip().file('project.json', saved(project));
+    for (const item of project.turboWarpPlus.extensions) zip.file(item.source.path, 'code');
+    await vm.loadProject(await zip.generateAsync({type: 'uint8array'}));
+    native.extensions = ['used'];
+    loaded.set('custom', 'custom');
+    loaded.set('pen', 'pen');
+    Object.assign(globalData, {stored: false, custom: 42});
+    Object.assign(localData, {stored: {version: 1, definitions}, pen: 'unrelated', stale: 'missing'});
+    for (const json of [JSON.parse(vm.toJSON()), parse(vm.saveProjectSb3DontZip()['project.json']),
+        JSON.parse(await vm._saveProjectZip().file('project.json').async('string'))]) {
+        assert.deepEqual(json.targets[0].extensionStorage, {stored: {version: 1, definitions}});
+        assert.deepEqual(json.extensionStorage, {stored: false});
+        assert.deepEqual(json.extensions, ['used', 'stored']);
+        assert.deepEqual(json.extensionURLs, {});
+        assert.equal(json.turboWarpPlusProject, undefined);
+    }
+    assert.equal(vm.toJSON('sprite'), '{}');
+    loaded.delete('stored');
+    assert.equal(JSON.parse(vm.toJSON()).targets[0].extensionStorage, undefined);
+    loaded.set('stored', 'stored');
+    delete localData.stored;
+    assert.equal(JSON.parse(vm.toJSON()).targets[0].extensionStorage, undefined);
+    await vm.loadProject({targets: [{}]});
+    localData.stored = 'previous project';
+    assert.equal(vm.toJSON(), saved(native));
+    await dispose();
+});
+
+test('supplementing an original keeps the VM’s own storage, ignoring clones and empty data', async () => {
+    const {vm, native, dispose} = setup();
+    const zip = new Zip().file('project.json', saved({targets: [{}],
+        turboWarpPlus: {schemaVersion: 1, extensions: [spec('stored')]}})).file('extensions/stored.js', 'code');
+    await vm.loadProject(await zip.generateAsync({type: 'uint8array'}));
+    native.targets = [{extensionStorage: {native: 'keep'}}, {}];
+    vm.runtime.targets = [
+        {isOriginal: false, extensionStorage: {stored: 'clone'}},
+        {isOriginal: true, extensionStorage: {stored: 0}},
+        {isOriginal: true, extensionStorage: {stored: null}}
+    ];
+    assert.deepEqual(JSON.parse(vm.toJSON()).targets, [{extensionStorage: {native: 'keep', stored: 0}}, {}]);
+    assert.deepEqual(native.targets, [{extensionStorage: {native: 'keep'}}, {}]);
+    await dispose();
+});
