@@ -48,6 +48,7 @@ test('the editor\'s settings come before those an existing project carries', () 
         assert.deepEqual(initialRuntimeSettings(other), {runtime: defaultPackagerSettings().runtime, stageManaged: false});
     }
     assert.equal(initialRuntimeSettings(project('{"plusStage":{"mode":"fluid"}}')).stageManaged, true);
+    assert.equal(initialRuntimeSettings({targets: [], extensionStorage: {plusstage: {settings: {mode: 'short'}}}}).stageManaged, true);
 });
 
 test('the page says which settings go into the HTML', () => {

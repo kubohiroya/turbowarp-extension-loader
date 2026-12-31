@@ -122,7 +122,10 @@ export function initialRuntimeSettings(project: unknown, editor?: unknown): {run
     const {hq, runtimeOptions, plusStage, ...recorded} = recordedSettings(project);
     const carried = mergeRuntime(defaultPackagerSettings().runtime,
         {...recorded, highQualityPen: hq, ...isRecord(runtimeOptions) && runtimeOptions});
-    return {runtime: mergeRuntime(carried, editor), stageManaged: isRecord(plusStage)};
+    // The Plus Editor keeps its stage settings in the storage of its stage extension; projects saved
+    // earlier carry them in TurboWarp's settings comment.
+    const storage = isRecord(project) && isRecord(project.extensionStorage) ? project.extensionStorage.plusstage : null;
+    return {runtime: mergeRuntime(carried, editor), stageManaged: isRecord(storage) && isRecord(storage.settings) || isRecord(plusStage)};
 }
 
 /**
