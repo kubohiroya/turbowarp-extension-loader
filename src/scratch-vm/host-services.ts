@@ -3,7 +3,7 @@ import {guardIframeMessages} from './iframe-worker.js';
 import {prepareLegacyReplacement} from './legacy-replacement.js';
 import {leaveOutReporterBranches} from './reporter-branches.js';
 import {loadSandboxedExtension, type SandboxErrorListener, type SandboxRequest} from './sandboxed-extension.js';
-import {createThreadExecutionPort} from './thread-execution.js';
+import {createThreadExecutionPort, type ThreadExecutionOptions} from './thread-execution.js';
 import type {HostParts, ScratchVM} from './vm.js';
 
 /**
@@ -56,7 +56,7 @@ const createExtensionServicePort = (manager: ScratchVM, {dispatch, createIframeW
  * manager and the thread execution port on the runtime. A VM that has no host parts, or already has
  * the services, is left as it is.
  */
-export const installHostServices = (vm: ScratchVM) => {
+export const installHostServices = (vm: ScratchVM, options?: ThreadExecutionOptions) => {
     const {extensionManager: manager, runtime} = vm;
     const parts: HostParts | undefined = vm.getHostParts?.();
     if (!parts) return;
@@ -67,7 +67,7 @@ export const installHostServices = (vm: ScratchVM) => {
         manager.getExtensionServicePort = () => port;
     }
     if (typeof runtime.getThreadExecutionPort !== 'function') {
-        const port = createThreadExecutionPort(runtime, parts);
+        const port = createThreadExecutionPort(runtime, parts, options);
         runtime.getThreadExecutionPort = () => port;
     }
 };

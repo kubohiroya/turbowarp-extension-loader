@@ -147,7 +147,7 @@ const projectWith = mainBody => {
     };
 };
 
-const setup = async (mainBody, compilerEnabled) => {
+const setup = async (mainBody, compilerEnabled, options) => {
     const log = [];
     class TestPortExtension {
         constructor (runtime) {
@@ -199,7 +199,7 @@ const setup = async (mainBody, compilerEnabled) => {
     }
 
     const vm = new VM();
-    installHostServices(vm);
+    installHostServices(vm, options);
     vm.setCompilerOptions({enabled: compilerEnabled});
     vm.extensionManager.addBuiltinExtension('testport', TestPortExtension);
     await vm.loadProject(projectWith(mainBody));
@@ -210,6 +210,23 @@ const setup = async (mainBody, compilerEnabled) => {
 
 for (const compilerEnabled of [true, false]) {
     const mode = compilerEnabled ? 'compiled' : 'interpreted';
+
+    test(`${mode}: indexed execution survives a restart and rejects the stage of a previous project`, async () => {
+        const body = runBlock('call', 'countTo10', 500);
+        const {vm, stage, log} = await setup(body, compilerEnabled, {indexedTargetMembership: true});
+        const port = vm.runtime.getThreadExecutionPort();
+        for (let i = 0; i < 2; i++) {
+            vm.greenFlag();
+            vm.runtime._step();
+            assert.strictEqual(log[i].status, 'done');
+            assert.strictEqual(log[i].caller.isCompiled, compilerEnabled);
+            vm.stopAll();
+        }
+        await vm.loadProject(projectWith(body));
+        assert.throws(() => port.startScript('countTo10', stage), /not part of this runtime/);
+        const thread = port.startScript('countTo10', vm.runtime.getTargetForStage());
+        assert.strictEqual(port.runNow(thread), 'done');
+    });
 
     test(`${mode}: runs a script to completion inside the calling block`, async () => {
         const {vm, log, value} = await setup(runBlock('call', 'countTo10', 500), compilerEnabled);

@@ -359,6 +359,7 @@ io.restoreJSON(json, saved);
   - `controller.holdExtensionUpdates()` はテスト等の読取り開始前に取得し、結果の確定後に `release()` します。最後の保留が解放されるまで開発buildの適用を順番待ちにし、作品切替・破棄時は `signal` で読取りの中止を知らせ、待機中の更新を拒否します。手動の追加・設定は保留中 `PROJECT_BUSY` になります。[契約・結線順・受け入れ基準](docs/test-run-update-hold.ja.md)を参照してください。製品側のテスト実行への接続は別工程です。
   - `createProjectAddresser(origin)` は、HTTPS の origin のもとで新しい作品の既定のアドレスを作ります。`withProjectSerialization` は、直列化をプレビューとして印付けます。プレビューにはアドレスを付けません。
   - `./scratch-vm/runtime` は、作品を再生するだけの host に要るもの（registrar・`installHostServices`・`installExtensionLoader`・`editProjectURI`・直列化の印）だけを出します。配布用の単一 HTML は、これを使うことで authoring とアドレス付けを含みません。
+  - 同じ実行個体を繰り返し起動する場合、最初の接続で `installHostServices(vm, {indexedTargetMembership: true})` を指定すると、`startScript` が所属確認に配列位置の索引を使います。既定は OFF です。[ホストの要件、測定結果と切り戻し](docs/target-membership.ja.md)を参照してください。
 
 実GUI、実Packager 3.14.0の生成HTML、Desktop 1.17.0の互換性はEditor側のE2Eが担当します。標準Desktopや標準WebへLoaderを無断インストールしません。標準Desktopの保存は独自Manifest/ZIPエントリを破棄することを実測しているため、保持対応エディターで保存してください。
 
