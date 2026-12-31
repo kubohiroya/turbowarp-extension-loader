@@ -2,6 +2,27 @@
 
 [Editor Issue #4](https://github.com/kubohiroya/turbowarp-plus-editor/issues/4) に対応するLoaderコアの配布APIです。
 
+## 書き出せる作品
+
+| 作品が使う拡張 | 出力先 | 出力 |
+|---|---|---|
+| 標準の拡張だけ | 標準の Packager | できる |
+| カスタム拡張（`extensionURLs`）だけ | 標準の Packager | できる |
+| Plus Manifest の拡張 | Plus の単一HTML出力 | できる |
+| ホストに同梱の拡張 | Plus の単一HTML出力 | できる |
+| 同梱の拡張 ＋ カスタム拡張 | Plus の単一HTML出力 | できる（0.20.0） |
+| Plus Manifest の拡張 ＋ カスタム拡張 | Plus の単一HTML出力 | できる（0.20.0） |
+
+Plus の単一HTML出力では、次の作品は出力できないか、出力しても一部が動きません。
+
+- 拡張が、実行時に外部の API・モデル・画像などを使う。HTML は外部と通信できない。
+- カスタム拡張のコードを取得できない（URL が無効、または配布元が CORS を許可していない）。
+- 1つのファイルが複数の拡張を登録する。
+- サンドボックスなしのカスタム拡張が、strict モードで動かない書き方をしている。構文の誤りは生成時に見つけて止めるが、実行して初めて分かる誤りは見つけられない。
+- カスタム拡張の ID が英字で始まらない、または英数字以外を含む。
+
+カスタム拡張は `pinCustomExtensions` が扱います。生成時に URL が返したコードを取得し、SHA-256 とともに作品の写しの Plus Manifest へ固定します。エディターの作品は変えません。その後の検証・承認は、ほかの Plus 拡張と同じです。
+
 ## コアの公開API
 
 `prepareOfflinePackage(input, ports, {zip: JSZip, resourceDependencies, metadata})` はSB3またはRemoteのみのJSON作品を読み、通常実行と同じ `createExtensionLoader` の取得・SHA-256・依存順・ホスト認可を通して全Plus拡張をEmbeddedへ変換します。生成処理では拡張JSを評価しません。検証済み文字列の再エンコード後もSHA-256を照合し、BOMを含む元のUTF-8バイト列を保持します。
@@ -21,7 +42,7 @@
 - 配布用SB3は `project.type='blob'` のまま渡し、PackagerがZIPをJSONだけに分解してEmbeddedバイト列を失う経路を避けます。
 - Loader、実VM registrar、許可UIの静的ホストbundleをPackagerの `options.custom.js` へ組み込み、作品を開く前にインストールします。インストールに失敗した場合は作品ロードを拒否するガードが残ります。
 - 生成時の認可結果を作品やlockから実行時の許可へ昇格させません。受領者はHTMLを開いた際に、同一コアでdigest検証した後、ホストの許可UIで初回実行を承認します。
-- PlusのURLを通常URLローダーへ渡さず、未移行のlegacyカスタムURLがあるオフライン生成は拒否します。標準の内蔵拡張は公式scaffoldingを使用します。
+- PlusのURLを通常URLローダーへ渡さず、`pinCustomExtensions` で固定していないカスタムURLが残るオフライン生成は拒否します。標準の内蔵拡張は公式scaffoldingを使用します。
 - `restrictOfflineHTML()` がPackagerの既存CSPより前に制限CSPを加えます。実行時の外部通信、外部script/画像/音声/フォント/フォーム送信は許可しません。生成物のホストコードは特権コードであり、承認されたunsandboxed JS自体の副作用全体を隔離するものではありません。
 
 生成物は単一HTMLです。packaged runtimeにはVMとLoaderと拡張JSを含みます。ホストの作成時に依存コードを固定・検証してからbundleしてください。GUIのローカルHTML作成画面では固定版PackagerのscaffoldingとLoader runtimeを同一のstatic bundleへ同梱し、実行時のmutable asset cacheに依存しません。

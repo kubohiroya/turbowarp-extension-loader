@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0
+
+- 単一HTML出力で、カスタム拡張（`extensionURLs`）を、同梱の拡張や Plus Manifest の拡張と併用した作品を出力できます。生成時にカスタム拡張のコードを取得し、SHA-256 を固定して HTML に入れます。承認は、生成時と HTML を開いたときの両方で求めます（#97）。
+- エディターから渡した作品では、カスタム拡張をエディターと同じ実行方法（サンドボックスの有無）で動かします。SB3 には実行方法が記録されないため、ファイルを選んだ場合は、標準の Packager と同じサンドボックスなしとして承認を求めます。
+- 取得や同梱ができないカスタム拡張は、拡張の名前と URL を示して生成を止めます。
+- `./packager` に `pinCustomExtensions` と `customExtensions` を加えます。`packagerPageMessages` の `builtinConflict` をなくし、`customUnavailable` を加えます。
+- カスタム拡張だけの作品は、これまでどおり標準の Packager に渡します。
+- 切り戻す場合は `@kubohiroya/turbowarp-extension-loader@0.19.22` に固定します。
+
 ## 0.19.22
 
 - エディター同梱の拡張のブロックとカスタム拡張を併用した作品を、標準の Packager に渡さないようにします。標準の Packager で出力した HTML は「Unknown extension」で起動しませんでした。Plus の出力ページが、原因の拡張と直し方を示します（#95）。同梱の拡張が、ステージの設定のために一覧に載っているだけの作品は起動するので、これまでどおり標準の Packager に渡します。

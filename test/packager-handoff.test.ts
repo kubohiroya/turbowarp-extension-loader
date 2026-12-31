@@ -57,7 +57,7 @@ test('a project without a manifest goes to the Plus Packager only when it uses a
     assert.equal(await route(builtin, ['twplusactorstate']), plus);
     assert.equal(await route(builtin), 'https://packager.test', 'without the option, the upstream route is kept');
     assert.equal(await route(await sb3({extensions: ['pen']}), ['twplusactorstate']), 'https://packager.test');
-    // With a custom extension the project starts in neither Packager; the Plus page says why.
+    // The standard Packager's HTML would not start with the custom extension beside the built-in one.
     const targets = [{blocks: {a: {opcode: 'twplusactorstate_save'}, b: [12, 'score', 'id', 0, 0]}}];
     for (const custom of ['https://example.test/x.js', 'data:application/javascript,1']) {
         const mixed = await sb3({targets, extensions: ['twplusactorstate', 'custom'], extensionURLs: {custom}});
@@ -78,4 +78,15 @@ test('a project without a manifest goes to the Plus Packager only when it uses a
     assert.equal(await route(await sb3({extensions: ['pen', 'custom'], extensionURLs: {custom: 'data:,'}}), ['twplusactorstate']), 'https://packager.test');
     assert.equal(await route(await sb3({targets, extensions: ['twplusactorstate'], extensionURLs: {twplusactorstate: 'data:,'}}), ['twplusactorstate']), 'https://packager.test');
     assert.equal(await route(await sb3({extensions: [], turboWarpPlus: {schemaVersion: 1, extensions: []}}), ['twplusactorstate']), plus);
+});
+test('the page is told which extensions the editor runs in the sandbox', async () => {
+    const vm = {extensionManager: {_loadedExtensions: new Map([['boxed', 'extension.0.boxed'], ['open', 'unsandboxed.1.open'], ['pen', 'extension_0_pen']])}};
+    const sent = async (hand: (f: ReturnType<typeof fixture>) => Promise<unknown>) => {
+        const f = fixture();
+        await hand(f);
+        f.packager.handleMessage({data: {twPlusPackage: {type: 'ready'}}, origin: 'https://editor.test', source: f.popup});
+        return (f.transfers[0] as [{twPlusPackage: {sandboxed?: string[]}}])[0].twPlusPackage.sandboxed;
+    };
+    assert.deepEqual(await sent(f => f.packager.open({popup: f.popup, vm, name: () => '', fallbackURL: ''})), ['boxed']);
+    assert.deepEqual(await sent(f => f.packager.claim({source: f.popup, buffer: f.bytes, name: () => '', cancelImport() {}, vm})), ['boxed']);
 });

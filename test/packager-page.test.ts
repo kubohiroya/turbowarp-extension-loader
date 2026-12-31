@@ -15,9 +15,9 @@ const waitFor=async (done: ()=>boolean, describe: ()=>string, timeoutMs=15_000)=
         await tick();
     }
 };
-function fixture(builtinExtensions?: string[]) {
+function fixture(builtinExtensions?: string[], host: {fetch?: typeof fetch; trusted?: boolean; requestApproval?: Parameters<typeof mountPackagerPage>[0]['ui']['requestApproval']}={}) {
     const dom=new JSDOM('',{url:'https://editor.test/plus-packager.html'});
-    const view=dom.window;view.fetch=fetch;
+    const view=dom.window;view.fetch=host.fetch ?? fetch;
     let created=0;const revoked:string[]=[];
     view.URL.createObjectURL=()=>`blob:generated-${++created}`;
     view.URL.revokeObjectURL=url=>{revoked.push(url);};
@@ -25,7 +25,7 @@ function fixture(builtinExtensions?: string[]) {
     const page=mountPackagerPage({document:view.document,editorURL:'editor.html',zip:Zip,archiveOptions:{},
         createPackager:()=>new Packager(), runtimeBundle:'globalThis.TurboWarpPlusExtensionHost={installPlusExtensionHost:()=>({enabled:true})};',
         scaffoldingAssets:{scaffolding:'/* fixture */', 'scaffolding-min':'/* fixture */',addons:'/* fixture */'},
-        ui:{requestApproval:async()=>true,diagnostics(){}},trusted:{catalog:{isTrustedCode:async()=>true},listDigests:async()=>[]},
+        ui:{requestApproval:host.requestApproval ?? (async()=>true),diagnostics(){}},trusted:{catalog:{isTrustedCode:async()=>host.trusted ?? true},listDigests:async()=>[]},
         embedProjectData:async bytes=>bytes,withBusy:async operation=>operation(),withoutBusy:async operation=>operation(),builtinExtensions});
     const send=(bytes: ArrayBuffer, changes: MessageEventInit = {})=>view.dispatchEvent(new view.MessageEvent('message',{origin:view.location.origin,source:opener as unknown as Window,
         data:{twPlusPackage:{type:'project',bytes,name:'Project.sb3'}},...changes}));
@@ -96,21 +96,39 @@ test('a project without a manifest that uses only built-ins of the host is packa
     const refused=fixture();t.after(()=>refused.dom.window.close());
     assert.match(await generate(refused,builtin) ?? '',/Plus Manifest/);
     assert.equal(refused.created(),0);
-    const custom=fixture(['twplusactorstate']);t.after(()=>custom.dom.window.close());
-    const status=()=>custom.view.document.querySelector('[role="status"]')!.textContent ?? '';
-    const mixed=await archive({targets:[{...stage,blocks:{a:{opcode:'twplusactorstate_save',next:null,parent:null,inputs:{},fields:{},shadow:false,topLevel:true,x:0,y:0}}}],
-        extensions:['twplusactorstate','x'],extensionURLs:{x:'https://example.test/x.js'}});
-    // The reason names both extensions before anything is pressed.
-    custom.send(mixed);
-    await waitFor(()=>custom.button().disabled,status);
-    assert.match(status(),/twplusactorstate.*カスタム拡張（x）/);
-    // Pressing the button before that check has finished gives the same reason, and no HTML.
-    custom.view.document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!.checked=true;
-    custom.send(mixed);custom.button().click();
-    await waitFor(()=>/twplusactorstate/.test(status()) && custom.button().disabled,status);
-    assert.equal(custom.created(),0);
-    // The page still takes the corrected project.
-    await waitFor(()=>!custom.view.document.querySelector<HTMLSelectElement>('[data-testid="plus-package-storage"]')!.disabled,status);
-    await generate(custom,builtin);
-    assert.equal(custom.created(),1);
+});
+
+test('a mix of built-in and custom extensions is packaged after the custom code is fetched and approved', async t=>{
+    const code='Scratch.extensions.register({getInfo(){return {id:"x",blocks:[]}}});';
+    const stage={isStage:true,name:'Stage',variables:{},lists:{},broadcasts:{},comments:{},costumes:[],sounds:[],currentCostume:0,
+        volume:100,layerOrder:0,tempo:60,videoTransparency:50,videoState:'on',textToSpeechLanguage:null,
+        blocks:{a:{opcode:'twplusactorstate_save',next:null,parent:null,inputs:{},fields:{},shadow:false,topLevel:true,x:0,y:0}}};
+    const zip=new Zip();
+    zip.file('project.json',JSON.stringify({targets:[stage],monitors:[],meta:{semver:'3.0.0',vm:'2.0.0',agent:'fixture'},
+        extensions:['twplusactorstate','x'],extensionURLs:{x:'https://example.test/x.js'}}));
+    const bytes=await zip.generateAsync({type:'arraybuffer'});
+    const run=async (fetchImpl: typeof fetch, approve=true, sandboxed?: string[])=>{
+        const asked: string[]=[];
+        const f=fixture(['twplusactorstate'],{fetch:fetchImpl,trusted:false,
+            requestApproval:async spec=>{asked.push(`${spec.id} ${spec.execution} ${spec.source.url}`);return approve;}});
+        t.after(()=>f.dom.window.close());
+        const status=()=>f.view.document.querySelector('[role="status"]')!.textContent ?? '';
+        f.send(bytes.slice(0),{data:{twPlusPackage:{type:'project',bytes:bytes.slice(0),name:'Mixed.sb3',sandboxed}}});
+        assert.equal(f.button().disabled,false);
+        f.view.document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!.checked=true;
+        f.button().click();
+        await waitFor(()=>f.created()>0 || /拒否/.test(status()),status);
+        return {asked,status:status(),created:f.created()};
+    };
+    const serve=async ()=>new Response(code);
+    const done=await run(serve);
+    assert.deepEqual([done.asked,done.created],[['x unsandboxed https://example.test/x.js'],1]);
+    assert.match(done.status,/許可するか確認します/);
+    // What the editor ran in the sandbox stays there.
+    assert.deepEqual((await run(serve,true,['x'])).asked,['x sandboxed https://example.test/x.js']);
+    const denied=await run(serve,false);
+    assert.equal(denied.created,0);
+    const missing=await run(async()=>new Response('',{status:404}));
+    assert.deepEqual([missing.created,missing.asked],[0,[]]);
+    assert.match(missing.status,/カスタム拡張「x」.*https:\/\/example\.test\/x\.js.*404/);
 });
