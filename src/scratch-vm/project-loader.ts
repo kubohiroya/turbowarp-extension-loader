@@ -15,7 +15,7 @@ import {isWorthAskingAgain, validateManifest, type ExtensionSpec, type Manifest,
 import type {ScratchVM} from './vm.js';
 
 import {catalogInputs} from './catalog-operation.js';
-import {legacyProviderStorage, projectExtensions} from './project-extensions.js';
+import {projectExtensions, providerStorage} from './project-extensions.js';
 import {projectSerializationOptions} from './serialization-context.js';
 
 const isScratch1Project = (input: unknown) => {
@@ -356,7 +356,9 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
     const toJSON = function(...args: unknown[]) {
         canSave();
         let json = originals.toJSON.apply(vm, args);
-        if (args[0]) return json;
+        if (args[0]) {
+            return savedContext && typeof args[0] === 'string' ? providerStorage(vm, json, manifestIDs, args[0]) : json;
+        }
         let context = contextForSave();
         const options = projectSerializationOptions(vm);
         if (typeof options?.includeUnusedExtensions === 'boolean') {
@@ -366,7 +368,7 @@ export function installExtensionLoader(host: ProjectLoaderHost, loader: ProjectE
             if (writing) writing.context = context;
             json = JSON.stringify(project);
         } else if (context) {
-            json = legacyProviderStorage(vm, json, manifestIDs);
+            json = providerStorage(vm, json, manifestIDs);
         }
         return context === null ? json : restored(io.restoreJSON(json, context));
     };
