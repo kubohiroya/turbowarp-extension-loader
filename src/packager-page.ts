@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createFetchPort, type ResolvedCode, type Manifest} from './index.js';
-import {packagePlusHTML, packagerPageMessages, prepareBuiltinPackage, prepareOfflinePackage} from './packager.js';
+import {findBuiltinConflict, packagePlusHTML, packagerPageMessages, prepareBuiltinPackage, prepareOfflinePackage} from './packager.js';
 import {createProjectIO, type ArchiveLimits, type ZipConstructor} from './project-codec.js';
 import {createSessionTrustProvider, type SessionTrustOptions} from './session-trust.js';
 import {createPackagerPageView} from './packager-page-view.js';
@@ -54,6 +54,19 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         status.textContent = text.selected(title);
         generate.disabled = false;
         download.hidden = true;
+        void explainConflict(bytes);
+    };
+    // Says at once that a project cannot be exported. What cannot be read is reported when generating.
+    const explainConflict = async (bytes: unknown) => {
+        if (!options.builtinExtensions?.length) return;
+        try {
+            const prepared = await createProjectIO({zip: JSZip, ...extensionProjectArchiveOptions}).prepare(bytes, {shareArchive: true});
+            const conflict = findBuiltinConflict(prepared.originalArchive?.project, options.builtinExtensions);
+            if (!conflict || disposed || input !== bytes) return;
+            input = null;
+            status.textContent = text.builtinConflict(conflict);
+            generate.disabled = true;
+        } catch { /* Reported by generateHTML. */ }
     };
     const onFile = async () => {
         const selected = file.files?.[0];
@@ -85,20 +98,22 @@ export function mountPackagerPage(options: PackagerPageOptions) {
             status.textContent = text.chooseProject;
             return;
         }
+        // The check made on receipt may drop the input meanwhile.
+        const project = input;
         pending = true;
         generate.disabled = true;
         storage.disabled = true;
         download.hidden = true;
         try {
-            await withWaitCursor([document], generateHTML);
+            await withWaitCursor([document], () => generateHTML(project));
         } finally {
             pending = false;
             storage.disabled = false;
-            generate.disabled = false;
+            generate.disabled = !input;
         }
     };
 
-    async function generateHTML() {
+    async function generateHTML(project: unknown) {
         // What the host's catalog lists is trusted like TurboWarp's official gallery, as in the Editor.
         const trusted = plusTrustedExtensions.catalog;
         const trustProvider = createSessionTrustProvider({requestApproval: async (code, options) =>
@@ -107,8 +122,15 @@ export function mountPackagerPage(options: PackagerPageOptions) {
         try {
             status.textContent = text.verifying;
             const io = createProjectIO({zip: JSZip, ...extensionProjectArchiveOptions});
-            const prepared = await io.prepare(input);
-            const builtin = prepared.manifest ? null : await prepareBuiltinPackage(input, {zip: JSZip,
+            const prepared = await io.prepare(project, {shareArchive: true});
+            // The button may be pressed before the check made on receipt has finished.
+            const conflict = findBuiltinConflict(prepared.originalArchive?.project, options.builtinExtensions ?? []);
+            if (conflict) {
+                status.textContent = text.builtinConflict(conflict);
+                input = null;
+                return;
+            }
+            const builtin = prepared.manifest ? null : await prepareBuiltinPackage(project, {zip: JSZip,
                 archiveOptions: extensionProjectArchiveOptions, builtinExtensions: options.builtinExtensions ?? []});
             if (!prepared.manifest && !builtin) throw new Error(text.noManifest);
             const resourceDependencies = Object.fromEntries((prepared.manifest?.extensions ?? []).map(spec => [spec.id, [] as never[]]));
@@ -126,7 +148,7 @@ export function mountPackagerPage(options: PackagerPageOptions) {
                 });
             };
             // A project of built-ins has no extension source to fetch: its bytes go into the HTML as they are.
-            const compiled = builtin ?? await prepareOfflinePackage(input, {
+            const compiled = builtin ?? await prepareOfflinePackage(project, {
                 fetcher: createFetchPort(window.fetch.bind(window), {onRetry}), trustProvider, diagnostics: ui.diagnostics
             }, {zip: JSZip, archiveOptions: extensionProjectArchiveOptions, resourceDependencies});
             const embeddedProjectData = storage.value === 'embedded-data';

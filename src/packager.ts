@@ -218,7 +218,7 @@ export function restrictOfflineHTML(html: string): string {
     return html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}\n<meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }
 export {packagerPageMessages} from './packager-messages.js';
-export {usesBuiltinExtensions} from './builtin-extensions.js';
+export {findBuiltinConflict, usesBuiltinExtensions, type BuiltinConflict} from './builtin-extensions.js';
 
 /** How a single offline Plus HTML is configured. */
 export interface PlusPackagerOptions {

@@ -97,6 +97,19 @@ test('a project without a manifest that uses only built-ins of the host is packa
     assert.match(await generate(refused,builtin) ?? '',/Plus Manifest/);
     assert.equal(refused.created(),0);
     const custom=fixture(['twplusactorstate']);t.after(()=>custom.dom.window.close());
-    assert.match(await generate(custom,await archive({extensions:['twplusactorstate','x'],extensionURLs:{x:'https://example.test/x.js'}})) ?? '',/Plus Manifest/);
+    const status=()=>custom.view.document.querySelector('[role="status"]')!.textContent ?? '';
+    const mixed=await archive({extensions:['twplusactorstate','x'],extensionURLs:{x:'https://example.test/x.js'}});
+    // The reason names both extensions before anything is pressed.
+    custom.send(mixed);
+    await waitFor(()=>custom.button().disabled,status);
+    assert.match(status(),/twplusactorstate.*カスタム拡張（x）/);
+    // Pressing the button before that check has finished gives the same reason, and no HTML.
+    custom.view.document.querySelector<HTMLInputElement>('[data-testid="plus-package-resources"]')!.checked=true;
+    custom.send(mixed);custom.button().click();
+    await waitFor(()=>/twplusactorstate/.test(status()) && custom.button().disabled,status);
     assert.equal(custom.created(),0);
+    // The page still takes the corrected project.
+    await waitFor(()=>!custom.view.document.querySelector<HTMLSelectElement>('[data-testid="plus-package-storage"]')!.disabled,status);
+    await generate(custom,builtin);
+    assert.equal(custom.created(),1);
 });

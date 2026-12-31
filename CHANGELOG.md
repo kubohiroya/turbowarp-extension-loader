@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.22
+
+- エディター同梱の拡張とカスタム拡張を併用した作品を、標準の Packager に渡さないようにします。標準の Packager で出力した HTML は「Unknown extension」で起動しませんでした。Plus の出力ページが、原因の拡張と直し方を示します（#95）。
+- `./packager` に `findBuiltinConflict` を加えます。ほかの作品の渡し先と、`builtinExtensions` を渡さない場合の動作は変わりません。
+- 切り戻す場合は `@kubohiroya/turbowarp-extension-loader@0.19.21` に固定します。
+
 ## 0.19.21
 
 - 同じ作品へのカタログ追加では、既存の拡張の版、配布物、権限、依存先が一致するときに登録を再利用します。同じ VM で重なった読み込みは、先行する処理が終わってから不足分だけ追加します。
