@@ -6,6 +6,7 @@
 - 通信を許可する接続先を、作者が1つずつ指定できます。指定しなければ、これまでどおり外部とは通信できません。開く人にも接続先を示して確認し、許可しなければ通信を禁止したまま始めます。指定した接続先からも、スクリプトは読み込めません。
 - `./packager` に `packagePlusZIP` と `parseNetworkAddresses` を、`packagePlusHTML` に任意の `network` を加えます。`PackagerSettings` に `network` が加わります。
 - Windows・macOS・Linux のアプリ出力には対応しません。
+- `startScript` で、実行個体が作品に属するかを配列位置から確かめます（#101）。
 - 切り戻す場合は `@kubohiroya/turbowarp-extension-loader@0.21.0` に固定します。
 
 ## 0.21.0
