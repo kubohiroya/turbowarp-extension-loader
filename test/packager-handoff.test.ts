@@ -58,8 +58,9 @@ test('a project without a manifest goes to the Plus Packager only when it uses a
     assert.equal(await route(builtin), 'https://packager.test', 'without the option, the upstream route is kept');
     assert.equal(await route(await sb3({extensions: ['pen']}), ['twplusactorstate']), 'https://packager.test');
     // With a custom extension the project starts in neither Packager; the Plus page says why.
+    const targets = [{blocks: {a: {opcode: 'twplusactorstate_save'}, b: [12, 'score', 'id', 0, 0]}}];
     for (const custom of ['https://example.test/x.js', 'data:application/javascript,1']) {
-        const mixed = await sb3({extensions: ['twplusactorstate', 'custom'], extensionURLs: {custom}});
+        const mixed = await sb3({targets, extensions: ['twplusactorstate', 'custom'], extensionURLs: {custom}});
         assert.equal(await route(mixed, ['twplusactorstate']), plus);
         assert.equal(await route(mixed), 'https://packager.test');
         const f = fixture();
@@ -69,8 +70,12 @@ test('a project without a manifest goes to the Plus Packager only when it uses a
             {source: f.popup, buffer: mixed, name: () => '', cancelImport: () => { cancelled++; }}), true);
         assert.deepEqual([f.popup.location.href, cancelled], [plus, 1]);
     }
+    // Listing a built-in for a stage setting, with none of its blocks, does not stop the standard Packager.
+    const listed = {extensions: ['twplusactorstate', 'custom'], extensionURLs: {custom: 'data:,'}};
+    assert.equal(await route(await sb3(listed), ['twplusactorstate']), 'https://packager.test');
+    assert.equal(await route(await sb3({...listed, monitors: [{opcode: 'twplusactorstate_value'}]}), ['twplusactorstate']), plus);
     // The standard Packager starts a project whose extensions all have a URL, even under a built-in's ID.
     assert.equal(await route(await sb3({extensions: ['pen', 'custom'], extensionURLs: {custom: 'data:,'}}), ['twplusactorstate']), 'https://packager.test');
-    assert.equal(await route(await sb3({extensions: ['twplusactorstate'], extensionURLs: {twplusactorstate: 'data:,'}}), ['twplusactorstate']), 'https://packager.test');
+    assert.equal(await route(await sb3({targets, extensions: ['twplusactorstate'], extensionURLs: {twplusactorstate: 'data:,'}}), ['twplusactorstate']), 'https://packager.test');
     assert.equal(await route(await sb3({extensions: [], turboWarpPlus: {schemaVersion: 1, extensions: []}}), ['twplusactorstate']), plus);
 });

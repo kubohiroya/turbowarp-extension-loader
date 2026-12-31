@@ -98,7 +98,8 @@ test('a project without a manifest that uses only built-ins of the host is packa
     assert.equal(refused.created(),0);
     const custom=fixture(['twplusactorstate']);t.after(()=>custom.dom.window.close());
     const status=()=>custom.view.document.querySelector('[role="status"]')!.textContent ?? '';
-    const mixed=await archive({extensions:['twplusactorstate','x'],extensionURLs:{x:'https://example.test/x.js'}});
+    const mixed=await archive({targets:[{...stage,blocks:{a:{opcode:'twplusactorstate_save',next:null,parent:null,inputs:{},fields:{},shadow:false,topLevel:true,x:0,y:0}}}],
+        extensions:['twplusactorstate','x'],extensionURLs:{x:'https://example.test/x.js'}});
     // The reason names both extensions before anything is pressed.
     custom.send(mixed);
     await waitFor(()=>custom.button().disabled,status);

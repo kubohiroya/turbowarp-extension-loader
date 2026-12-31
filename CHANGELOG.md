@@ -2,7 +2,7 @@
 
 ## 0.19.22
 
-- エディター同梱の拡張とカスタム拡張を併用した作品を、標準の Packager に渡さないようにします。標準の Packager で出力した HTML は「Unknown extension」で起動しませんでした。Plus の出力ページが、原因の拡張と直し方を示します（#95）。
+- エディター同梱の拡張のブロックとカスタム拡張を併用した作品を、標準の Packager に渡さないようにします。標準の Packager で出力した HTML は「Unknown extension」で起動しませんでした。Plus の出力ページが、原因の拡張と直し方を示します（#95）。同梱の拡張が、ステージの設定のために一覧に載っているだけの作品は起動するので、これまでどおり標準の Packager に渡します。
 - `./packager` に `findBuiltinConflict` を加えます。ほかの作品の渡し先と、`builtinExtensions` を渡さない場合の動作は変わりません。
 - 切り戻す場合は `@kubohiroya/turbowarp-extension-loader@0.19.21` に固定します。
 

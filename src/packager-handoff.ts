@@ -20,7 +20,7 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
     builtinExtensions = []}: PackagerHandoffOptions<VM>) => {
     if (!enabled) return null;
     // A project with a manifest is ours, and so is one that uses only extensions the host's runtime has.
-    // One that adds a custom extension to those starts in neither Packager; our page says why.
+    // One whose blocks use both those and a custom extension starts in neither Packager; our page says why.
     readProject ??= async buffer => {
         const prepared = await createProjectIO({zip, ...archiveOptions}).prepare(buffer, {shareArchive: builtinExtensions.length > 0});
         const project = prepared.originalArchive?.project;
