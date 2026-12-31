@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createProjectIO, type ZipConstructor, type ArchiveLimits} from './project-codec.js';
-import {usesBuiltinExtensions} from './builtin-extensions.js';
+import {findBuiltinConflict, usesBuiltinExtensions} from './builtin-extensions.js';
 export interface PackagerHandoffOptions<VM> {
     enabled: boolean;
     readProject?(buffer: ArrayBuffer): Promise<boolean>;
@@ -20,9 +20,12 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
     builtinExtensions = []}: PackagerHandoffOptions<VM>) => {
     if (!enabled) return null;
     // A project with a manifest is ours, and so is one that uses only extensions the host's runtime has.
+    // One whose blocks use both those and a custom extension starts in neither Packager; our page says why.
     readProject ??= async buffer => {
         const prepared = await createProjectIO({zip, ...archiveOptions}).prepare(buffer, {shareArchive: builtinExtensions.length > 0});
-        return prepared.manifest !== null || usesBuiltinExtensions(prepared.originalArchive?.project, builtinExtensions);
+        const project = prepared.originalArchive?.project;
+        return prepared.manifest !== null || usesBuiltinExtensions(project, builtinExtensions) ||
+            findBuiltinConflict(project, builtinExtensions) !== null;
     };
     // The window being handed to, the bytes it has not asked for yet, and how to name them. The
     // name is read when the page asks, so it is the project's title at that moment.
