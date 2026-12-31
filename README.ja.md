@@ -448,6 +448,8 @@ Editor 独自実装の移管元とライセンス確認は [EDITOR-MIGRATION.md]
 
 `./packager-page` の `mountPackagerPage(options)` は単一HTML出力ページ（ファイル入力・生成・ダウンロードリンク・承認と処理中の状態）を載せます。`./packager-handoff` の `createProjectPackager(options)`（`enabled` でなければ `null`）は、Editor が Packager ボタンのために開いたウィンドウを引き継ぎ、直列化した作品を同一の origin とウィンドウにだけ一度渡し、このパッケージの作品でなければ元の Packager へ回します。`connectProjectPackager(packager, getVM, getTitle)` はそれを実行中の VM と作品の題名につなぎます。
 
+単一HTML出力ページでは、動作（ステージの大きさ、フレームレートなど）と見た目（ボタン、読み込み画面、色、アイコン）を選べます（0.21.0）。動作の設定はエディターの現在の値から始まり、HTMLだけに入ります。作品には書き込みません。一覧は [docs/packager.md](docs/packager.md) にあります。
+
 ### HTML出力とカタログ信頼（0.16.3）
 
 `./packager-page・./packager-handoff・./catalog-trust` が画面のDOM/CSS/文言、入力・生成・ダウンロードURL、同一origin/sourceの一回限り転送、カタログのキャッシュとダイジェスト照合を担当します。配布元の値とnativeコールバックを渡して使用します。由来・依存順・切り戻しは [移管記録](EDITOR-MIGRATION.md) を参照してください。

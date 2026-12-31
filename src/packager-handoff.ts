@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {createProjectIO, type ZipConstructor, type ArchiveLimits} from './project-codec.js';
+import {editorRuntimeSettings} from './packager-settings.js';
 import {findBuiltinConflict, usesBuiltinExtensions} from './builtin-extensions.js';
 export interface PackagerHandoffOptions<VM> {
     enabled: boolean;
@@ -35,7 +36,7 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
     };
     // The window being handed to, the bytes it has not asked for yet, and how to name them. The
     // name is read when the page asks, so it is the project's title at that moment.
-    let pending: {window: PackageWindow; buffer: ArrayBuffer | null; name(): string; sandboxed: string[]} | null = null;
+    let pending: {window: PackageWindow; buffer: ArrayBuffer | null; name(): string; sandboxed: string[]; runtime: ReturnType<typeof editorRuntimeSettings>} | null = null;
     return Object.freeze({
         /**
          * Take over a window the editor opened for the Packager button.
@@ -57,7 +58,7 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
                         popup.location.href = fallbackURL;
                         return;
                     }
-                    pending = {window: popup, buffer, name, sandboxed};
+                    pending = {window: popup, buffer, name, sandboxed, runtime: editorRuntimeSettings(vm)};
                     popup.location.href = page();
                 });
             } catch (error) {
@@ -76,7 +77,7 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
             // Tell the upstream Packager first: it is showing a loading screen for an import that
             // is not going to arrive.
             cancelImport();
-            pending = {window: source, buffer, name, sandboxed: sandboxedExtensions(vm)};
+            pending = {window: source, buffer, name, sandboxed: sandboxedExtensions(vm), runtime: editorRuntimeSettings(vm)};
             source.location.href = page();
             return true;
         },
@@ -89,11 +90,11 @@ export const createProjectPackager = <VM>({enabled, readProject, page, origin, s
             const message = event.data && event.data.twPlusPackage;
             if (event.origin !== origin() || !pending || event.source !== pending.window) return false;
             if (!message || message.type !== 'ready' || !pending.buffer) return false;
-            const {buffer, name, sandboxed} = pending;
+            const {buffer, name, sandboxed, runtime} = pending;
             // The bytes are transferred, so they are no longer ours to send again.
             pending = {...pending, buffer: null};
             pending.window.postMessage({twPlusPackage: {type: 'project', bytes: buffer, name: name(),
-                ...sandboxed.length && {sandboxed}}},
+                ...sandboxed.length && {sandboxed}, ...runtime && {runtime}}},
                 origin(), [buffer]);
             return true;
         }
