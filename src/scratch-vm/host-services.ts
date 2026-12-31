@@ -37,6 +37,15 @@ const createExtensionServicePort = (manager: ScratchVM, {dispatch, createIframeW
             if (provider !== owned.get(name)) throw new Error('Host extension service ownership changed');
             return provider;
         },
+        // Resolve the current registration each time. Never accept a different ID or a
+        // provider owned by another VM, even if both VMs share a dispatch singleton.
+        getById(id: string): object | undefined {
+            if (typeof id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(id)) return undefined;
+            const name = manager._loadedExtensions?.get?.(id);
+            if (typeof name !== 'string' || !name.endsWith('.' + id)) return undefined;
+            const provider = owned.get(name);
+            return provider && dispatch.services[name] === provider ? provider : undefined;
+        },
         remove(name: string, provider: object) {
             if (!owned.has(name) || owned.get(name) !== provider) {
                 throw new Error('Host extension service is not owned by this port');

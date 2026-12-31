@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0
+
+- 保存設定がない旧作品で、ブロックを置かずに参照している拡張の定義を SB3 に保持します（#103）。明示した保存設定は引き続き尊重します。
+- 同じ VM に読み込んだ拡張を ID から取得する `getExtensionServicePort().getById(id)` を追加します。Data Observer で Structured Data の操作を観察するときに利用します（kubohiroya/turbowarp-plus-packages#431）。
+- 切り戻し時は元の SB3 を保管して 0.22.0 に固定します。保存設定のない作品を旧版で上書きしないでください。
+
 ## 0.22.0
 
 - 書き出しページで、Webサーバーに置く zip を選べます（#97 の第3段階）。初めの値は、これまでと同じ1つのHTMLです。
