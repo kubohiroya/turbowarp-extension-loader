@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import {createTargetMembership} from './target-membership.js';
 import type {HostParts, ScratchVM} from './vm.js';
 
 /**
@@ -30,13 +31,20 @@ const restoreUtility = (saved: ReturnType<typeof saveUtility>) => {
     if ('_startedBranch' in saved.utility) saved.utility._startedBranch = saved.startedBranch;
 };
 
+export interface ThreadExecutionOptions {
+    /** Opt in only for runtimes reporting targetWasRemoved before a target can be reused. */
+    indexedTargetMembership?: boolean;
+}
+
 /**
  * @param runtime The runtime that owns the port.
  * @param parts The modules that runtime itself uses.
+ * @param options Options fixed when the port is first installed.
  * @returns Frozen port object.
  */
 export const createThreadExecutionPort = (runtime: ScratchVM,
-    {execute, compilerExecute, compatBlockUtility}: HostParts) => {
+    {execute, compilerExecute, compatBlockUtility}: HostParts, options?: ThreadExecutionOptions) => {
+    const hasTarget = createTargetMembership(runtime, options?.indexedTargetMembership === true);
     // The classes this runtime itself uses. A copy imported here could belong to another bundle.
     const Sequencer = runtime.sequencer.constructor;
     const Timer = runtime.sequencer.timer.constructor;
@@ -57,7 +65,7 @@ export const createThreadExecutionPort = (runtime: ScratchVM,
      * @returns The new thread. The sequencer steps it unless runNow() finishes it first.
      */
     const startScript = (topBlockId: string, target: ScratchVM) => {
-        if (!target || !runtime.targets.includes(target)) {
+        if (!target || !hasTarget(target)) {
             throw new Error('Target is not part of this runtime');
         }
         const block = target.blocks.getBlock(topBlockId);
