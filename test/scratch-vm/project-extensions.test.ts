@@ -13,7 +13,7 @@ const specs = [spec('base'), spec('middle', ['base']), spec('used', ['middle']),
 const saved = (project: object) => JSON.stringify(project);
 const parse = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes));
 
-function setup() {
+function setup(sprite = {}) {
     const requests = [];
     const loaded = new Map<string, string>();
     const globalData: Record<string, unknown> = {};
@@ -30,7 +30,7 @@ function setup() {
             requests.push([[...ids], [...urls]]);
             for (const id of ids) loaded.set(id, id);
         },
-        toJSON(target?: string) { return target ? '{}' : saved(native); },
+        toJSON(target?: string) { return target ? saved(sprite) : saved(native); },
         _saveProjectZip() { return new Zip().file('project.json', this.toJSON()); },
         saveProjectSb3DontZip() { return {'project.json': new TextEncoder().encode(this.toJSON())}; }
     };
@@ -154,6 +154,38 @@ test('a legacy project keeps live data for manifest providers without adding unu
     await vm.loadProject({targets: [{}]});
     localData.stored = 'previous project';
     assert.equal(vm.toJSON(), saved(native));
+    await dispose();
+});
+
+test('sprite export keeps its own manifest provider data without exporting the project or requesting code', async () => {
+    const sprite = {extensions: ['used'], extensionStorage: {used: 'native'}};
+    const {vm, loaded, globalData, localData, dispose} = setup(sprite);
+    const zip = new Zip().file('project.json', saved({targets: [{}],
+        turboWarpPlus: {schemaVersion: 1, extensions: [spec('used'), spec('stored')]}}));
+    for (const id of ['used', 'stored']) zip.file(`extensions/${id}.js`, 'code');
+    await vm.loadProject(await zip.generateAsync({type: 'uint8array'}));
+    const stored = {version: 1, definitions: [
+        {id: 'mine', kind: 'symbol', scope: 'sprite', use: 'event', future: {unit: 'tag'}},
+        {id: 'code', kind: 'constant', scope: 'sprite', value: '005'}
+    ]};
+    globalData.stored = 'global';
+    localData.stored = 'another sprite';
+    loaded.set('external', 'external');
+    const storage = {stored, external: 'not in manifest', used: null};
+    Object.assign(vm.runtime, {getTargetById: (id: string) => id === 'missing' ? undefined :
+        {isOriginal: id !== 'clone', isStage: id === 'stage', extensionStorage: storage}});
+    const expected = {...sprite, extensionStorage: {used: 'native', stored}};
+    assert.deepEqual(JSON.parse(vm.toJSON('owner')), expected);
+    for (const includeUnusedExtensions of [false, true]) {
+        const json = withProjectSerialization(vm, {includeUnusedExtensions}, () => vm.toJSON('owner'));
+        assert.deepEqual(JSON.parse(json), expected);
+    }
+    for (const id of ['clone', 'stage', 'missing']) assert.equal(vm.toJSON(id), saved(sprite));
+    loaded.delete('stored');
+    assert.equal(vm.toJSON('owner'), saved(sprite));
+    await vm.loadProject({targets: [{}]});
+    loaded.set('stored', 'stored');
+    assert.equal(vm.toJSON('owner'), saved(sprite));
     await dispose();
 });
 

@@ -26,7 +26,7 @@ export function projectExtensions(vm: ScratchVM, json: string, includeUnused: bo
     return project;
 }
 
-function retainStorage(vm: ScratchVM, getProject: () => ProjectJSON, include: (id: string) => boolean) {
+function retainStorage(vm: ScratchVM, getProject: () => ProjectJSON, include: (id: string) => boolean, targetId?: string) {
     const copy = (source: Record<string, unknown> | undefined, index?: number) => {
         if (!source) return;
         const entries = Object.entries(source).filter(([id, value]) => value != null && include(id));
@@ -35,6 +35,13 @@ function retainStorage(vm: ScratchVM, getProject: () => ProjectJSON, include: (i
         const output = index === undefined ? project : Array.isArray(project.targets) && project.targets[index];
         if (output) output.extensionStorage = {...output.extensionStorage, ...Object.fromEntries(entries)};
     };
+    if (targetId) {
+        // A .sprite3 stores the selected original at the root. Never copy the stage,
+        // project storage, another sprite or the project's extension manifest.
+        const target = vm.runtime?.getTargetById?.(targetId);
+        if (target?.isOriginal && !target.isStage) copy(target.extensionStorage);
+        return;
+    }
     copy(vm.runtime?.extensionStorage);
     let index = 0;
     for (const target of vm.runtime?.targets ?? []) {
@@ -42,12 +49,12 @@ function retainStorage(vm: ScratchVM, getProject: () => ProjectJSON, include: (i
     }
 }
 
-/** Keep the legacy manifest and its providers' data without requesting unrelated extensions.
+/** Keep provider data in legacy projects and sprite exports without requesting additional extensions.
  * Avoid parsing a second time when there is no live storage to supplement. */
-export function legacyProviderStorage(vm: ScratchVM, json: string, providers: ReadonlySet<string>) {
+export function providerStorage(vm: ScratchVM, json: string, providers: ReadonlySet<string>, targetId?: string) {
     const loaded = vm.extensionManager?._loadedExtensions;
     if (!providers.size || !loaded?.size) return json;
     let project: ProjectJSON | undefined;
-    retainStorage(vm, () => project ??= JSON.parse(json), id => providers.has(id) && loaded.has(id));
+    retainStorage(vm, () => project ??= JSON.parse(json), id => providers.has(id) && loaded.has(id), targetId);
     return project ? JSON.stringify(project) : json;
 }
