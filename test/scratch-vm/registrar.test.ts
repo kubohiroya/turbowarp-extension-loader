@@ -71,7 +71,10 @@ test('real VM registers and executes authorized Embedded and Remote bytes with S
             assert.ok(vm.runtime._blockInfo.some(category => category.id === 'realfixture'));
             const service = vm.extensionManager._loadedExtensions.get('realfixture');
             assert.ok(dispatch.services[service]);
+            const port = vm.extensionManager.getExtensionServicePort();
+            assert.equal(port.getById('realfixture'), dispatch.services[service]);
             await loader.unload();
+            assert.equal(port.getById('realfixture'), undefined);
             assert.equal(vm.plusDisposed, 1);
             assert.equal(vm.extensionManager.isExtensionLoaded('realfixture'), false);
             assert.equal(vm.runtime.getOpcodeFunction('realfixture_value'), undefined);
@@ -257,6 +260,39 @@ test('unload failure removes VM registration and poisons the host for explicit r
         assert.equal(vm.runtime.getOpcodeFunction('realfixture_value'), undefined);
         await assert.rejects(registrar.begin(), {code: 'HOST_RECOVERY_REQUIRED'});
     } finally { clean(vm); }
+});
+
+test('getById only resolves an active, locally owned registration with the exact ID', () => {
+    const vm = new VM();
+    installHostServices(vm);
+    const {getById, set, remove} = vm.extensionManager.getExtensionServicePort();
+    const registrations = vm.extensionManager._loadedExtensions;
+    const name = 'unsandboxed.991.byidfixture';
+    const provider = {};
+    try {
+        set(name, provider);
+        assert.equal(getById('byidfixture'), undefined);
+        registrations.set('byidfixture', name);
+        assert.equal(getById('byidfixture'), provider);
+        registrations.set('alias', name);
+        assert.equal(getById('alias'), undefined);
+        assert.equal(getById('991.byidfixture'), undefined);
+        registrations.set('byidfixture', 'unsandboxed.992.byidfixture');
+        dispatch.services['unsandboxed.992.byidfixture'] = provider;
+        assert.equal(getById('byidfixture'), undefined);
+        registrations.set('byidfixture', name);
+        dispatch.services[name] = {};
+        assert.equal(getById('byidfixture'), undefined);
+        dispatch.services[name] = provider;
+        remove(name, provider);
+        assert.equal(getById('byidfixture'), undefined);
+    } finally {
+        registrations.delete('alias');
+        registrations.delete('byidfixture');
+        delete dispatch.services[name];
+        delete dispatch.services['unsandboxed.992.byidfixture'];
+        clean(vm);
+    }
 });
 
 test('the service port installed on a VM refuses foreign services and detects provider replacement', () => {
