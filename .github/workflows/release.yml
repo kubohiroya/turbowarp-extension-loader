@@ -1,7 +1,11 @@
 name: Release
 
-# The family's standard release: a pushed v<version> tag is checked, packed, attached to the
-# GitHub Release and published to npm through trusted publishing (OIDC). No npm token is stored.
+# The family's standard release: the package is checked, packed, attached to the GitHub Release
+# and published to npm through trusted publishing (OIDC). No npm token is stored.
+#
+# A push to main releases when npm does not have the package.json version yet, and creates the
+# v<version> tag itself. So merging a version bump publishes it; other merges release nothing.
+# A pushed v<version> tag releases too.
 #
 # npmjs.com side (package Settings -> Trusted publisher) must name:
 #   Organization or user  kubohiroya
@@ -16,6 +20,7 @@ on:
   push:
     tags:
       - "v*"
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,11 +28,40 @@ permissions:
   id-token: write
 
 concurrency:
-  group: release
+  group: release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
+  target:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: Decide whether this push releases
+        id: decide
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          release=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" != tag ]; then
+            # Read the whole list: a registry failure must stop here, not look like a new version.
+            npm view "$name" versions --json --prefer-online > "$RUNNER_TEMP/versions.json"
+            release="$(node -p "![].concat(JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))).includes(process.argv[2])" "$RUNNER_TEMP/versions.json" "$version")"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "$name@$version: release=$release" >> "$GITHUB_STEP_SUMMARY"
   release:
+    needs: target
+    if: needs.target.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -49,9 +83,9 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [ "$GITHUB_REF_TYPE" = branch ]; then
             if [ "$GITHUB_REF" != refs/heads/main ]; then
-              echo "::error::Start a manual release from main, not $GITHUB_REF."
+              echo "::error::Release from main, not $GITHUB_REF."
               exit 1
             fi
             # A tag that already exists must name this commit: a released version is never moved.
