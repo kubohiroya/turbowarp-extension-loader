@@ -1,7 +1,11 @@
 name: Loader core
 on:
+  # PRs test the merge result. Do not also test the branch push for the same change.
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
