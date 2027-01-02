@@ -359,6 +359,7 @@ io.restoreJSON(json, saved);
   - `controller.holdExtensionUpdates()` はテスト等の読取り開始前に取得し、結果の確定後に `release()` します。最後の保留が解放されるまで開発buildの適用を順番待ちにし、作品切替・破棄時は `signal` で読取りの中止を知らせ、待機中の更新を拒否します。手動の追加・設定は保留中 `PROJECT_BUSY` になります。[契約・結線順・受け入れ基準](docs/test-run-update-hold.ja.md)を参照してください。製品側のテスト実行への接続は別工程です。
   - `createProjectAddresser(origin)` は、HTTPS の origin のもとで新しい作品の既定のアドレスを作ります。`withProjectSerialization` は、直列化をプレビューとして印付けます。プレビューにはアドレスを付けません。
   - `./scratch-vm/runtime` は、作品を再生するだけの host に要るもの（registrar・`installHostServices`・`installExtensionLoader`・`editProjectURI`・直列化の印）だけを出します。配布用の単一 HTML は、これを使うことで authoring とアドレス付けを含みません。
+  - プレビューには同じ入口の `createPreviewVmWithDispatch(VMClass, dispatch)` を使います。GUI が実際に使用するコンストラクターと同じモジュールの dispatch を一緒に渡します。単一 HTML の別の dispatch は渡せません。同期的な生成中だけ runtime と extensions のサービスを退避し、例外時も記述子を戻します。スクリプトと拡張を取り除いた作品だけを渡してください。ホスト部品の取得とスレッド実行の登録は従来どおり `installHostServices` が担当し、プレビューからは登録しません。
   - 同じ VM で実行中の拡張は、`vm.extensionManager.getExtensionServicePort()?.getById?.(id)` で取得できます（v1 の任意のメソッド、0.23.0 以降）。Loader が所有する非サンドボックス拡張だけが対象です。未登録、登録解除、所有権の不一致では `undefined` を返します。作品の切り替えに備えて利用時に取得し直してください。
   - 同じ実行個体を繰り返し起動する場合、最初の接続で `installHostServices(vm, {indexedTargetMembership: true})` を指定すると、`startScript` が所属確認に配列位置の索引を使います。既定は OFF です。[ホストの要件、測定結果と切り戻し](docs/target-membership.ja.md)を参照してください。
 

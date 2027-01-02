@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-extension-loader",
-  "version": "0.23.1",
+  "version": "0.23.2",
   "description": "Host-independent verified TurboWarp Plus extension loading core",
   "keywords": [
     "turbowarp",
@@ -150,7 +150,7 @@
   "devDependencies": {
     "@babel/core": "7.29.13",
     "@babel/preset-env": "7.29.14",
-    "@kubohiroya/turbowarp-plus-editor-test-runtime": "0.3.6",
+    "@kubohiroya/turbowarp-plus-editor-test-runtime": "0.3.7",
     "@turbowarp/jszip": "3.12.0",
     "@turbowarp/packager": "3.14.0",
     "@turbowarp/scratch-storage": "2.2.0",
