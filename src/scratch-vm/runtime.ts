@@ -12,3 +12,4 @@ export {installExtensionLoader, editProjectURI} from './project-loader.js';
 export type {ProjectExtensionLoader, ProjectLoaderHost, ProjectURIEdit} from './project-loader.js';
 export {projectSerializationOptions, withProjectSerialization} from './serialization-context.js';
 export type {ScratchVM, VMModules} from './vm.js';
+export {createPreviewVmWithDispatch} from './preview.js';
